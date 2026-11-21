@@ -41,6 +41,14 @@
   .card.fading { transition: opacity 0.25s ease, transform 0.25s ease; opacity: 0; transform: translateX(30px); }
   @keyframes slide-in { to { opacity: 1; transform: translateX(0); } }
 
+  /* Long docs: the window is capped by the daemon, so let the body scroll. */
+  .card.scrollable { max-height: calc(100vh - 12px); display: flex; flex-direction: column; }
+  .card.scrollable .inner { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
+  .card.scrollable .body { overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
+  .card.scrollable .body::-webkit-scrollbar { width: 8px; }
+  .card.scrollable .body::-webkit-scrollbar-track { background: transparent; }
+  .card.scrollable .body::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 4px; }
+
   .accent { position: absolute; left: 0; top: 0; bottom: 0; width: 3px; }
   .level-info    .accent { background: linear-gradient(180deg, var(--info), transparent); }
   .level-success .accent { background: linear-gradient(180deg, var(--success), transparent); }
@@ -83,29 +91,111 @@
   .body { margin-top: 10px; font-size: 13px; line-height: 1.5; color: var(--text); user-select: text; cursor: auto; overflow-wrap: break-word; }
   .notify-msg { white-space: pre-wrap; }
 
-  /* Markdown (docs mode) */
-  .md h1, .md h2, .md h3 { font-weight: 650; line-height: 1.3; margin: 12px 0 5px; }
-  .md h1:first-child, .md h2:first-child, .md h3:first-child { margin-top: 0; }
-  .md h1 { font-size: 16px; }
-  .md h2 { font-size: 14.5px; }
+  /* ── Markdown (docs mode) ── */
+  .md > :first-child { margin-top: 0; }
+  .md > :last-child { margin-bottom: 0; }
+
+  .md h1, .md h2, .md h3, .md h4, .md h5, .md h6 {
+    font-weight: 650; line-height: 1.3; margin: 13px 0 6px; color: #fff;
+  }
+  .md h1 { font-size: 17px; letter-spacing: -0.2px; }
+  .md h2 { font-size: 15px; }
   .md h3 { font-size: 13.5px; }
-  .md p { margin: 5px 0; }
-  .md ul, .md ol { margin: 5px 0; padding-left: 20px; }
-  .md li { margin: 2.5px 0; }
+  .md h4, .md h5, .md h6 {
+    font-size: 11px; color: var(--text-dim);
+    text-transform: uppercase; letter-spacing: 0.7px;
+  }
+  .md p { margin: 6px 0; }
+  .md ul, .md ol { margin: 6px 0; padding-left: 20px; }
+  .md ul ul, .md ul ol, .md ol ul, .md ol ol { margin: 3px 0; }
+  .md li { margin: 3px 0; }
+  .md li::marker { color: var(--text-dim); }
+  .md ol > li::marker { color: #79c0ff; font-weight: 600; }
+
+  /* inline code — single / double backticks */
   .md code {
     font-family: "SF Mono", ui-monospace, Menlo, monospace; font-size: 11.5px;
-    background: rgba(255,255,255,0.09); border-radius: 4px; padding: 1.5px 5px;
   }
+  .md code.inline-code {
+    background: rgba(255,255,255,0.10); color: #ffd479;
+    border: 1px solid rgba(255,255,255,0.06);
+    border-radius: 5px; padding: 1px 5px; white-space: break-spaces;
+  }
+
+  /* fenced code blocks — triple backticks */
   .md pre {
-    background: rgba(0,0,0,0.42); border: 1px solid var(--border); border-radius: 9px;
-    padding: 10px 12px; margin: 7px 0; overflow-x: auto;
+    position: relative;
+    background: rgba(0,0,0,0.45); border: 1px solid var(--border); border-radius: 9px;
+    padding: 10px 12px; margin: 8px 0; overflow-x: auto;
   }
-  .md pre code { background: none; padding: 0; font-size: 11px; line-height: 1.55; }
-  .md blockquote { border-left: 2.5px solid var(--text-dim); padding-left: 10px; margin: 6px 0; color: var(--text-dim); }
+  .md pre[data-lang] { padding-top: 24px; }
+  .md pre[data-lang]::before {
+    content: attr(data-lang);
+    position: absolute; top: 6px; left: 12px;
+    font-size: 9px; font-weight: 700; letter-spacing: 0.8px;
+    text-transform: uppercase; color: rgba(255,255,255,0.35);
+  }
+  .md pre code {
+    background: none; padding: 0; font-size: 11px; line-height: 1.6;
+    white-space: pre; color: rgba(255,255,255,0.88);
+  }
+
+  /* syntax highlighting */
+  .tok-com   { color: #7d8590; font-style: italic; }
+  .tok-str   { color: #7ee787; }
+  .tok-num   { color: #ffab70; }
+  .tok-kw    { color: #ff7b9c; font-weight: 600; }
+  .tok-lit   { color: #79c0ff; }
+  .tok-fn    { color: #d2a8ff; }
+  .tok-punct { color: rgba(255,255,255,0.5); }
+  .tok-add   { color: #7ee787; }
+  .tok-del   { color: #ff7b72; }
+  .tok-hunk  { color: #79c0ff; }
+
+  /* tables */
+  .md-table-wrap {
+    margin: 9px 0; overflow-x: auto;
+    border: 1px solid var(--border); border-radius: 9px;
+  }
+  .md table { border-collapse: collapse; width: 100%; font-size: 12px; }
+  .md thead th {
+    background: rgba(255,255,255,0.07); font-weight: 650; color: #fff;
+    text-align: left; padding: 6px 10px; white-space: nowrap;
+    border-bottom: 1px solid var(--border);
+  }
+  .md tbody td {
+    padding: 5.5px 10px; vertical-align: top;
+    border-top: 1px solid rgba(255,255,255,0.055);
+  }
+  .md tbody tr:first-child td { border-top: none; }
+  .md tbody tr:nth-child(even) { background: rgba(255,255,255,0.025); }
+  .md th + th, .md td + td { border-left: 1px solid rgba(255,255,255,0.055); }
+
+  .md blockquote {
+    border-left: 2.5px solid var(--info);
+    background: rgba(10,132,255,0.08);
+    padding: 6px 10px; margin: 7px 0;
+    border-radius: 0 7px 7px 0; color: var(--text-dim);
+  }
+  .md blockquote > :first-child { margin-top: 0; }
+  .md blockquote > :last-child { margin-bottom: 0; }
   .md a { color: var(--info); text-decoration: none; }
   .md a:hover { text-decoration: underline; }
-  .md hr { border: none; border-top: 1px solid var(--border); margin: 9px 0; }
-  .md strong { font-weight: 650; }
+  .md hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
+  .md strong { font-weight: 700; color: #fff; }
+  .md em { font-style: italic; }
+  .md del { text-decoration: line-through; color: var(--text-dim); }
+  .md mark { background: rgba(255,214,10,0.28); color: #fff; border-radius: 3px; padding: 0 2px; }
+  .md img { max-width: 100%; border-radius: 8px; margin: 6px 0; display: block; }
+
+  /* task lists */
+  .md .task-box {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 12px; height: 12px; border-radius: 3.5px; flex: none;
+    border: 1.5px solid var(--text-dim); font-size: 8px; line-height: 1;
+    color: #fff; transform: translateY(1px); margin-right: 5px;
+  }
+  .md .task-box.checked { background: var(--success); border-color: var(--success); }
 
   /* ── Progress bar ── */
   .progress { position: absolute; left: 0; right: 0; bottom: 0; height: 2.5px; background: rgba(255,255,255,0.06); }
@@ -138,61 +228,438 @@
     return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
 
-  // Minimal markdown -> HTML (headings, lists, code blocks, quotes, bold/italic/code, links, hr).
-  function renderMarkdown(src) {
-    const lines = escapeHtml(src).split("\n");
-    let html = "", inCode = false, listStack = [];
+  // ── Markdown renderer ──────────────────────────────────────────────────────
+  // CommonMark-ish: ATX + setext headings, nested/ordered/task lists, tables,
+  // blockquotes, fenced + indented code with syntax highlighting, inline code
+  // (`x`, ``x``, ```x```), links, images, autolinks, bold/italic/strike/mark,
+  // hard breaks and backslash escapes.
 
-    const inline = (t) => t
-      .replace(/`([^`]+)`/g, "<code>$1</code>")
-      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-      .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>")
-      .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>');
+  const TOKEN = "\u0000";
+  const LITERALS = new Set(["true", "false", "null", "undefined", "None", "True", "False", "nil", "NULL", "NaN"]);
 
-    const closeLists = () => { while (listStack.length) html += listStack.pop() === "ul" ? "</ul>" : "</ol>"; };
+  const KEYWORDS = {
+    js: new Set("const let var function return if else for while do switch case break continue class extends new this super import export from default async await try catch finally throw typeof instanceof in of delete void yield static get set".split(" ")),
+    ts: new Set("const let var function return if else for while do switch case break continue class extends new this super import export from default async await try catch finally throw typeof instanceof in of delete void yield static get set interface type enum implements private public protected readonly declare namespace abstract satisfies as keyof infer".split(" ")),
+    py: new Set("def class return if elif else for while in not and or import from as pass break continue try except finally raise with lambda yield global nonlocal assert del is async await match case self".split(" ")),
+    rs: new Set("fn let mut pub use mod struct enum impl trait for while loop if else match return self Self crate super where async await move ref dyn const static unsafe type in as extern".split(" ")),
+    go: new Set("func var const type struct interface map chan go defer select case switch for range if else return package import".split(" ")),
+    sh: new Set("if then else elif fi for while do done case esac function return export local readonly echo cd set unset source alias sudo exit eval exec trap".split(" ")),
+    sql: new Set("SELECT FROM WHERE INSERT INTO VALUES UPDATE DELETE CREATE TABLE ALTER DROP JOIN LEFT RIGHT INNER OUTER FULL ON GROUP BY ORDER HAVING LIMIT OFFSET AS AND OR NOT IS IN LIKE BETWEEN DISTINCT UNION ALL CASE WHEN THEN END PRIMARY KEY FOREIGN REFERENCES INDEX DEFAULT SET".split(" ")),
+    java: new Set("public private protected class interface enum extends implements static final void int long double float boolean char String new return if else for while do switch case break continue try catch finally throw throws import package this super abstract synchronized volatile transient native instanceof".split(" ")),
+    swift: new Set("func let var class struct enum protocol extension import return if else for while repeat switch case break continue guard defer do try catch throw throws async await static public private internal fileprivate open final override init deinit self Self nil in where".split(" ")),
+    c: new Set("int char float double void long short unsigned signed struct union enum typedef static const extern return if else for while do switch case break continue goto sizeof".split(" ")),
+    cpp: new Set("int char float double void long short unsigned signed struct union enum typedef static const extern return if else for while do switch case break continue goto sizeof class public private protected namespace template typename using new delete this nullptr auto constexpr".split(" ")),
+    csharp: new Set("public private protected internal class struct interface enum namespace using static void int string bool var new return if else for foreach while do switch case break continue try catch finally throw this base async await override virtual abstract sealed readonly".split(" ")),
+    php: new Set("function class public private protected static return if else elseif foreach for while do switch case break continue echo print new use namespace try catch finally throw this array isset unset".split(" ")),
+    rb: new Set("def class module end if elsif else unless while until for in do return yield begin rescue ensure raise require attr_accessor self then case when".split(" ")),
+    json: new Set(), yaml: new Set(), toml: new Set(), ini: new Set(),
+    diff: new Set(),
+  };
 
-    for (const raw of lines) {
-      const line = raw.trimEnd();
-      if (line.startsWith("```")) {
-        closeLists();
-        if (inCode) { html += "</code></pre>"; inCode = false; }
-        else { html += "<pre><code>"; inCode = true; }
-        continue;
-      }
-      if (inCode) { html += line + "\n"; continue; }
+  const LANG_ALIAS = {
+    javascript: "js", jsx: "js", mjs: "js", cjs: "js", node: "js", typescript: "ts", tsx: "ts",
+    python: "py", python3: "py", bash: "sh", shell: "sh", zsh: "sh", console: "sh",
+    rust: "rs", golang: "go", mysql: "sql", postgres: "sql", postgresql: "sql", sqlite: "sql",
+    yml: "yaml", "c++": "cpp", cs: "csharp", kotlin: "java", kt: "java", ruby: "rb",
+    dockerfile: "sh", docker: "sh", makefile: "sh", scss: "css", less: "css", xml: "html",
+    svg: "html", markdown: "md", patch: "diff",
+  };
 
-      const m = line.match(/^(#{1,3})\s+(.*)$/) || line.match(/^(-{3,}|\*{3,})$/);
-      if (m && m[1] && m[1].startsWith("#")) {
-        closeLists();
-        const lvl = m[1].length;
-        html += `<h${lvl}>${inline(m[2])}</h${lvl}>`;
-        continue;
-      }
-      if (/^(-{3,}|\*{3,})$/.test(line)) { closeLists(); html += "<hr>"; continue; }
+  function canonicalLang(lang) {
+    const l = String(lang || "").toLowerCase().replace(/^language-/, "").replace(/[^a-z0-9+#-]/g, "");
+    return LANG_ALIAS[l] || l || "default";
+  }
 
-      const ul = line.match(/^\s*[-*+]\s+(.*)$/);
-      const ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
-      if (ul || ol) {
-        const want = ul ? "ul" : "ol";
-        if (listStack[listStack.length - 1] !== want) {
-          closeLists();
-          html += want === "ul" ? "<ul>" : "<ol>";
-          listStack.push(want);
-        }
-        html += `<li>${inline((ul || ol)[1])}</li>`;
-        continue;
-      }
-
-      const q = line.match(/^&gt;\s?(.*)$/);
-      if (q) { closeLists(); html += `<blockquote>${inline(q[1])}</blockquote>`; continue; }
-
-      if (line.trim() === "") { closeLists(); continue; }
-      closeLists();
-      html += `<p>${inline(line)}</p>`;
+  function commentPattern(lang) {
+    switch (lang) {
+      case "py": case "rb": case "yaml": case "toml": case "ini": case "sh":
+        return "#[^\\n]*";
+      case "sql":
+        return "--[^\\n]*|\\/\\*[\\s\\S]*?\\*\\/";
+      case "diff":
+        return "(?!)";
+      default:
+        return "\\/\\*[\\s\\S]*?\\*\\/|\\/\\/[^\\n]*";
     }
-    if (inCode) html += "</code></pre>";
-    closeLists();
+  }
+
+  function safeUrl(url) {
+    const s = String(url || "").trim();
+    return /^(?:javascript|data|vbscript):/i.test(s) ? "#" : s;
+  }
+
+  function highlightCode(code, lang) {
+    const l = canonicalLang(lang);
+    // No language (or an unknown one): keep the block plain instead of guessing.
+    if (!lang || l === "default" || !KEYWORDS[l]) return escapeHtml(code);
+
+    if (l === "diff") {
+      return code.split("\n").map((line) => {
+        if (/^\+(?!\+\+)/.test(line)) return `<span class="tok-add">${escapeHtml(line)}</span>`;
+        if (/^-(?!--)/.test(line)) return `<span class="tok-del">${escapeHtml(line)}</span>`;
+        if (/^@@/.test(line)) return `<span class="tok-hunk">${escapeHtml(line)}</span>`;
+        return escapeHtml(line);
+      }).join("\n");
+    }
+
+    const kw = KEYWORDS[l];
+    const comment = commentPattern(l);
+    const re = new RegExp(
+      "((?:" + comment + "))" +
+      "|(\"\"\"[\\s\\S]*?\"\"\"|'''[\\s\\S]*?'''|`(?:\\\\.|[^`\\\\])*`|\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*')" +
+      "|\\b(0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)\\b" +
+      "|([A-Za-z_$][\\w$]*)" +
+      "|([{}()\\[\\];,.:=+\\-*/%<>!&|^~?@#]+)",
+      "g"
+    );
+
+    let out = "", last = 0, m;
+    while ((m = re.exec(code)) !== null) {
+      out += escapeHtml(code.slice(last, m.index));
+      last = re.lastIndex;
+      if (m[1] !== undefined) {
+        out += `<span class="tok-com">${escapeHtml(m[1])}</span>`;
+      } else if (m[2] !== undefined) {
+        out += `<span class="tok-str">${escapeHtml(m[2])}</span>`;
+      } else if (m[3] !== undefined) {
+        out += `<span class="tok-num">${escapeHtml(m[3])}</span>`;
+      } else if (m[4] !== undefined) {
+        const w = m[4];
+        const isKw = kw.has(w) || (l === "sql" && kw.has(w.toUpperCase()));
+        if (isKw) out += `<span class="tok-kw">${escapeHtml(w)}</span>`;
+        else if (LITERALS.has(w)) out += `<span class="tok-lit">${escapeHtml(w)}</span>`;
+        else if (/^\s*\(/.test(code.slice(re.lastIndex, re.lastIndex + 12))) out += `<span class="tok-fn">${escapeHtml(w)}</span>`;
+        else out += escapeHtml(w);
+      } else {
+        out += `<span class="tok-punct">${escapeHtml(m[5])}</span>`;
+      }
+    }
+    out += escapeHtml(code.slice(last));
+    return out;
+  }
+
+  // ── Inline ─────────────────────────────────────────────────────────────────
+
+  function renderInline(src, depth) {
+    depth = depth || 0;
+    let text = String(src == null ? "" : src);
+    if (depth > 8) return escapeHtml(text);
+
+    const store = [];
+    const stash = (html) => { store.push(html); return TOKEN + (store.length - 1) + TOKEN; };
+
+    // 1. Backslash escapes + code spans (`x`, ``x``, ```x```).
+    let out = "", i = 0;
+    while (i < text.length) {
+      const ch = text[i];
+      if (ch === "\\" && i + 1 < text.length && /[\\`*_{}\[\]()#+\-.!>~|]/.test(text[i + 1])) {
+        out += stash(escapeHtml(text[i + 1]));
+        i += 2;
+        continue;
+      }
+      if (ch !== "`") { out += ch; i++; continue; }
+      let run = 0;
+      while (text[i + run] === "`") run++;
+      const fence = "`".repeat(run);
+      const close = text.indexOf(fence, i + run);
+      if (close === -1) { out += fence; i += run; continue; }
+      let code = text.slice(i + run, close).replace(/\n/g, " ");
+      if (code.length > 2 && code.startsWith(" ") && code.endsWith(" ") && code.trim() !== "") code = code.slice(1, -1);
+      out += stash(`<code class="inline-code">${escapeHtml(code)}</code>`);
+      i = close + run;
+    }
+    text = out;
+
+    // 2. Images, then links (recursive inline on the label).
+    text = text.replace(/!\[([^\]]*)\]\(\s*([^)\s]+)(?:\s+"([^"]*)")?\s*\)/g, (_m, alt, url, title) =>
+      stash(`<img src="${escapeHtml(safeUrl(url))}" alt="${escapeHtml(alt)}"${title ? ` title="${escapeHtml(title)}"` : ""}>`));
+    text = text.replace(/\[([^\]]+)\]\(\s*([^)\s]+)(?:\s+"([^"]*)")?\s*\)/g, (_m, label, url, title) =>
+      stash(`<a href="${escapeHtml(safeUrl(url))}"${title ? ` title="${escapeHtml(title)}"` : ""} target="_blank" rel="noreferrer noopener">${renderInline(label, depth + 1)}</a>`));
+
+    // 3. Autolinks <https://...>
+    text = text.replace(/<((?:https?|mailto|file):[^>\s]+)>/g, (_m, url) =>
+      stash(`<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer noopener">${escapeHtml(url)}</a>`));
+
+    // 4. Escape whatever is still raw text.
+    text = escapeHtml(text);
+
+    // 5. Hard breaks (two trailing spaces or backslash), soft breaks -> space.
+    text = text.replace(/ {2,}\n/g, "<br>\n").replace(/\\\n/g, "<br>\n").replace(/\n/g, " ");
+
+    // 6. Emphasis, strikethrough, highlight.
+    text = text
+      .replace(/\*\*\*(?=\S)([\s\S]*?\S)\*\*\*/g, "<strong><em>$1</em></strong>")
+      .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, "<strong>$1</strong>")
+      .replace(/(^|[^\w])__(?=\S)([\s\S]*?\S)__(?!\w)/g, "$1<strong>$2</strong>")
+      .replace(/(^|[^\w*])\*(?=\S)([^*\n]*?\S)\*(?!\*)/g, "$1<em>$2</em>")
+      .replace(/(^|[^\w])_(?=\S)([^_\n]*?\S)_(?!\w)/g, "$1<em>$2</em>")
+      .replace(/~~(?=\S)([\s\S]*?\S)~~/g, "<del>$1</del>")
+      .replace(/==(?=\S)([\s\S]*?\S)==/g, "<mark>$1</mark>");
+
+    // 7. Restore stashed fragments.
+    const tokenRe = new RegExp(TOKEN + "(\\d+)" + TOKEN, "g");
+    let prev;
+    do {
+      prev = text;
+      text = text.replace(tokenRe, (m, n) => (store[+n] != null ? store[+n] : m));
+    } while (text !== prev);
+    return text;
+  }
+
+  // ── Blocks ─────────────────────────────────────────────────────────────────
+
+  const LIST_ITEM_RE = /^(\s*)([-*+]|\d{1,9}[.)])(\s+)([\s\S]*)$/;
+
+  function listItem(line) {
+    const m = line.match(LIST_ITEM_RE);
+    if (!m) return null;
+    const ordered = /^\d/.test(m[2]);
+    return {
+      indent: m[1].replace(/\t/g, "    ").length,
+      ordered,
+      num: ordered ? parseInt(m[2], 10) : null,
+      text: m[4],
+      width: m[1].length + m[2].length + m[3].length,
+    };
+  }
+
+  function splitTableRow(line) {
+    let s = line.trim();
+    if (s.startsWith("|")) s = s.slice(1);
+    if (s.endsWith("|") && !s.endsWith("\\|")) s = s.slice(0, -1);
+    const cells = [];
+    let cur = "", escaped = false;
+    for (let k = 0; k < s.length; k++) {
+      const ch = s[k];
+      if (escaped) { cur += ch === "|" ? "|" : "\\" + ch; escaped = false; continue; }
+      if (ch === "\\") { escaped = true; continue; }
+      if (ch === "`") {
+        let run = 1;
+        while (s[k + run] === "`") run++;
+        const fence = "`".repeat(run);
+        const close = s.indexOf(fence, k + run);
+        if (close !== -1) { cur += s.slice(k, close + run); k = close + run - 1; continue; }
+        cur += fence; k += run - 1; continue;
+      }
+      if (ch === "|") { cells.push(cur.trim()); cur = ""; continue; }
+      cur += ch;
+    }
+    cells.push(cur.trim());
+    return cells;
+  }
+
+  function isTableStart(lines, i) {
+    if (i + 1 >= lines.length) return false;
+    const head = lines[i], delim = lines[i + 1];
+    if (!head.includes("|") || !delim.includes("-")) return false;
+    if (!/^[\s|:-]+$/.test(delim)) return false;
+    const cells = splitTableRow(delim);
+    return cells.length > 0 && cells.every((c) => /^:?-{1,}:?$/.test(c));
+  }
+
+  function renderTable(lines, i) {
+    const header = splitTableRow(lines[i]);
+    const aligns = splitTableRow(lines[i + 1]).map((c) => {
+      const left = c.startsWith(":"), right = c.endsWith(":");
+      return left && right ? "center" : right ? "right" : left ? "left" : "";
+    });
+    let j = i + 2;
+    const rows = [];
+    while (j < lines.length && lines[j].trim() !== "" && lines[j].includes("|")) {
+      rows.push(splitTableRow(lines[j]));
+      j++;
+    }
+    const cell = (tag, text, k) =>
+      `<${tag}${aligns[k] ? ` style="text-align:${aligns[k]}"` : ""}>${renderInline(text || "")}</${tag}>`;
+    let html = '<div class="md-table-wrap"><table><thead><tr>';
+    header.forEach((c, k) => { html += cell("th", c, k); });
+    html += "</tr></thead><tbody>";
+    for (const row of rows) {
+      html += "<tr>";
+      for (let k = 0; k < header.length; k++) html += cell("td", row[k], k);
+      html += "</tr>";
+    }
+    html += "</tbody></table></div>";
+    return { html, next: j };
+  }
+
+  function isBlockStart(lines, i) {
+    const line = lines[i];
+    if (/^ {0,3}(`{3,}|~{3,})/.test(line)) return true;
+    if (/^ {0,3}#{1,6}(\s|$)/.test(line)) return true;
+    if (/^ {0,3}(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$/.test(line)) return true;
+    if (/^ {0,3}>/.test(line)) return true;
+    if (listItem(line)) return true;
+    if (isTableStart(lines, i)) return true;
+    return false;
+  }
+
+  function renderList(lines, start) {
+    const first = listItem(lines[start]);
+    const baseIndent = first.indent;
+    const ordered = first.ordered;
+    const items = [];
+    let i = start;
+
+    while (i < lines.length) {
+      const line = lines[i];
+      if (line.trim() === "") {
+        let j = i + 1;
+        while (j < lines.length && lines[j].trim() === "") j++;
+        const nxt = j < lines.length ? listItem(lines[j]) : null;
+        if (!nxt || nxt.indent < baseIndent) break;
+        i = j;
+        continue;
+      }
+      const it = listItem(line);
+      if (it) {
+        if (it.indent < baseIndent) break;
+        if (it.indent > baseIndent) {
+          const sub = renderList(lines, i);
+          if (items.length) items[items.length - 1].nested.push(sub.html);
+          i = sub.next;
+          continue;
+        }
+        if (it.ordered !== ordered) break;
+        items.push({ text: it.text, extra: [], nested: [] });
+        i++;
+        continue;
+      }
+      if (items.length && /^\s{2,}\S/.test(line)) {
+        items[items.length - 1].extra.push(line.trim());
+        i++;
+        continue;
+      }
+      break;
+    }
+
+    const startAttr = ordered && first.num && first.num !== 1 ? ` start="${first.num}"` : "";
+    let html = ordered ? `<ol${startAttr}>` : "<ul>";
+    for (const item of items) {
+      let body = item.text;
+      let prefix = "";
+      const task = body.match(/^\[([ xX])\]\s+([\s\S]*)$/);
+      if (task) {
+        const done = /[xX]/.test(task[1]);
+        prefix = `<span class="task-box${done ? " checked" : ""}">${done ? "&#10003;" : ""}</span>`;
+        body = task[2];
+      }
+      let content = prefix + renderInline(body);
+      if (item.extra.length) content += " " + item.extra.map((t) => renderInline(t)).join(" ");
+      html += `<li>${content}${item.nested.join("")}</li>`;
+    }
+    html += ordered ? "</ol>" : "</ul>";
+    return { html, next: i };
+  }
+
+  function renderBlocks(lines) {
+    let html = "", i = 0;
+
+    while (i < lines.length) {
+      const line = lines[i];
+
+      // Fenced code block (``` or ~~~) with language label + highlighting.
+      const fence = line.match(/^ {0,3}(`{3,}|~{3,})\s*([^\s`~]*)\s*$/);
+      if (fence) {
+        const marker = fence[1][0];
+        const len = fence[1].length;
+        const lang = fence[2] || "";
+        const buf = [];
+        i++;
+        while (i < lines.length) {
+          const close = lines[i].match(/^ {0,3}(`{3,}|~{3,})\s*$/);
+          if (close && close[1][0] === marker && close[1].length >= len) { i++; break; }
+          buf.push(lines[i]);
+          i++;
+        }
+        const label = lang ? ` data-lang="${escapeHtml(lang)}"` : "";
+        html += `<pre${label}><code>${highlightCode(buf.join("\n"), lang)}</code></pre>`;
+        continue;
+      }
+
+      // ATX heading.
+      const h = line.match(/^ {0,3}(#{1,6})(?:\s+([\s\S]*?))?\s*#*\s*$/);
+      if (h) {
+        const lvl = h[1].length;
+        html += `<h${lvl}>${renderInline(h[2] || "")}</h${lvl}>`;
+        i++;
+        continue;
+      }
+
+      // Thematic break.
+      if (/^ {0,3}(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$/.test(line)) {
+        html += "<hr>";
+        i++;
+        continue;
+      }
+
+      // Table.
+      if (isTableStart(lines, i)) {
+        const t = renderTable(lines, i);
+        html += t.html;
+        i = t.next;
+        continue;
+      }
+
+      // Blockquote (recursive, supports nesting).
+      if (/^ {0,3}>/.test(line)) {
+        const inner = [];
+        while (i < lines.length && /^ {0,3}>/.test(lines[i])) {
+          inner.push(lines[i].replace(/^ {0,3}> ?/, ""));
+          i++;
+        }
+        html += `<blockquote>${renderBlocks(inner)}</blockquote>`;
+        continue;
+      }
+
+      // Lists (nested, ordered, task lists).
+      if (listItem(line)) {
+        const res = renderList(lines, i);
+        html += res.html;
+        i = res.next;
+        continue;
+      }
+
+      if (line.trim() === "") { i++; continue; }
+
+      // Indented code block (4 spaces) after a blank line.
+      if (/^ {4,}\S/.test(line) && (i === 0 || lines[i - 1].trim() === "")) {
+        const buf = [];
+        while (i < lines.length && (lines[i].trim() === "" || /^ {4}/.test(lines[i]))) {
+          buf.push(lines[i].replace(/^ {4}/, ""));
+          i++;
+        }
+        while (buf.length && buf[buf.length - 1].trim() === "") buf.pop();
+        html += `<pre><code>${highlightCode(buf.join("\n"), "")}</code></pre>`;
+        continue;
+      }
+
+      // Paragraph, with setext heading lookahead.
+      const para = [];
+      while (i < lines.length) {
+        const cur = lines[i];
+        if (cur.trim() === "") break;
+        if (para.length === 0) { para.push(cur); i++; continue; }
+        if (/^ {0,3}=+\s*$/.test(cur) || /^ {0,3}-+\s*$/.test(cur)) {
+          const lvl = cur.includes("=") ? 1 : 2;
+          html += `<h${lvl}>${renderInline(para.join(" "))}</h${lvl}>`;
+          para.length = 0;
+          i++;
+          break;
+        }
+        if (isBlockStart(lines, i)) break;
+        para.push(cur);
+        i++;
+      }
+      if (para.length) html += `<p>${renderInline(para.join("\n"))}</p>`;
+    }
+
     return html;
+  }
+
+  function renderMarkdown(src) {
+    const lines = String(src == null ? "" : src).replace(/\r\n?/g, "\n").split("\n");
+    return renderBlocks(lines);
   }
 
   window.popup.onData((data) => {
@@ -233,9 +700,25 @@
       });
     }
 
-    // Measure real content height and report it.
-    requestAnimationFrame(() => {
-      window.popup.sendHeight(document.querySelector(".card").getBoundingClientRect().height + 12);
+    // Measure real content height and report it. Two rAFs: the first layout
+    // pass can still shift a few px while code/font metrics settle. The
+    // observer catches late changes (loaded images) once the first pass is done.
+    const cardEl = document.getElementById("card");
+    let lastSent = 0, measured = false;
+    const reportHeight = () => {
+      const h = Math.ceil(cardEl.getBoundingClientRect().height + 12);
+      if (Math.abs(h - lastSent) >= 2) { lastSent = h; window.popup.sendHeight(h); }
+    };
+    requestAnimationFrame(() => requestAnimationFrame(() => { measured = true; reportHeight(); }));
+    if (window.ResizeObserver) new ResizeObserver(() => { if (measured) reportHeight(); }).observe(cardEl);
+
+    // Once the daemon has resized the window, enable scrolling if it capped us.
+    // Compare the reported (natural) height, not the card rect: the card is
+    // already clamped by then, and the rect can race with late layout shifts.
+    window.addEventListener("resize", () => {
+      if (lastSent > 0 && !cardEl.classList.contains("scrollable") && lastSent > window.innerHeight + 1) {
+        cardEl.classList.add("scrollable");
+      }
     });
   });
 
