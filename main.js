@@ -9,11 +9,13 @@
  *   GET  /health          -> {"ok":true}
  *   GET  /screens         -> list every display + the focused one
  *   GET  /focused_screen  -> the display that currently has focus
- *   POST /popup           -> create a popup {mode,title,message,markdown,level,duration,source,screen}
+ *   POST /popup           -> create a popup {mode,title,message,markdown,level,duration,source,screen,buttons}
+ *                            buttons: [{label,url|copy|action+value,style}] or "Label | url | style"
+ *                            fenced ```buttons blocks in markdown render the same thing.
  *   POST /dismiss_all     -> close every open popup
  */
 
-const { app, BrowserWindow, screen, nativeTheme } = require("electron");
+const { app, BrowserWindow, screen, nativeTheme, shell, clipboard } = require("electron");
 const http = require("http");
 const path = require("path");
 
@@ -112,6 +114,52 @@ function closePopup(item) {
   }, 260);
 }
 
+// ─── Action buttons ─────────────────────────────────────────────────────────
+
+const BUTTON_STYLES = new Set(["primary", "secondary", "danger"]);
+
+/**
+ * Normalise the `buttons` payload into at most 4 safe entries.
+ * Accepted shapes, per entry:
+ *   {"label": "Open the thread", "url": "https://…"}  → default browser
+ *   {"label": "Copy SN", "copy": "SN123"}             → clipboard
+ *   {"label": "Close"}                                → dismiss the card
+ *   "Label | https://… | primary"                     → one-line form
+ * A url that is not http(s) is dropped: a popup must never be able to launch
+ * an arbitrary protocol handler from a payload built by a model.
+ */
+function sanitizeButtons(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const raw of list) {
+    if (out.length >= 4) break;
+    let label = "", action = "dismiss", value = "", style = "";
+    if (typeof raw === "string") {
+      const parts = raw.split("|").map((s) => s.trim());
+      label = parts[0] || "";
+      const target = parts[1] || "dismiss";
+      style = (parts[2] || "").toLowerCase();
+      if (/^https?:\/\//i.test(target)) { action = "open"; value = target; }
+      else if (/^copy:/i.test(target)) { action = "copy"; value = target.slice(5).trim(); }
+      else if (target && target !== "dismiss") { action = "copy"; value = target; }
+    } else if (raw && typeof raw === "object") {
+      label = String(raw.label || "").trim();
+      style = String(raw.style || "").toLowerCase();
+      if (raw.url) { action = "open"; value = String(raw.url); }
+      else if (raw.copy != null) { action = "copy"; value = String(raw.copy); }
+      else if (raw.action === "open" && raw.value) { action = "open"; value = String(raw.value); }
+      else if (raw.action === "copy" && raw.value != null) { action = "copy"; value = String(raw.value); }
+    }
+    label = label.slice(0, 60);
+    if (!label) continue;
+    if (!BUTTON_STYLES.has(style)) style = "";
+    if (action === "open" && !/^https?:\/\//i.test(value)) continue;
+    if (action === "copy") value = value.slice(0, 2000);
+    out.push({ label, action, value, style });
+  }
+  return out;
+}
+
 function createPopup(data) {
   const id = nextId++;
   const mode = data.mode === "docs" ? "docs" : "notify";
@@ -149,6 +197,14 @@ function createPopup(data) {
   });
   win.setAlwaysOnTop(true, "floating");
 
+  // Un lien cliqué dans une carte doit ouvrir le navigateur par défaut, là où les sessions
+  // de Wael sont déjà ouvertes. Sans ce handler, Electron ouvre une BrowserWindow interne
+  // sans aucun cookie : le bouton mène à une page déconnectée.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    return { action: "deny" };
+  });
+
   const item = { win, height: 160, id, displayId };
   const stack = getStack(displayId);
   stack.push(item);
@@ -156,7 +212,7 @@ function createPopup(data) {
   win.on("closed", () => removeFromStack(item));
 
   win.webContents.on("did-finish-load", () => {
-    win.webContents.send("popup-data", { id, mode, level, duration, title: data.title || "", message: data.message || "", markdown: data.markdown || "", source: data.source || "", screen: displayId });
+    win.webContents.send("popup-data", { id, mode, level, duration, title: data.title || "", message: data.message || "", markdown: data.markdown || "", source: data.source || "", screen: displayId, buttons: sanitizeButtons(data.buttons) });
   });
 
   const onHeight = (_e, h) => {
@@ -179,6 +235,14 @@ function createPopup(data) {
       const h = args[0];
       if (h === -1) return closePopup(item);
       onHeight(e, h);
+    } else if (ch === "button-action") {
+      const act = args[0] || {};
+      const value = act.value == null ? "" : String(act.value);
+      if (act.action === "open" && /^https?:\/\//i.test(value)) {
+        shell.openExternal(value);
+      } else if (act.action === "copy" && value) {
+        clipboard.writeText(value.slice(0, 2000));
+      }
     }
   });
 

@@ -27,6 +27,48 @@ BASE = f"http://127.0.0.1:{PORT}"
 
 LEVELS = ("info", "success", "warning", "error")
 
+# Shared schema fragment: action buttons available on both cards.
+BUTTONS_SCHEMA = {
+    "type": "array",
+    "maxItems": 4,
+    "description": (
+        "Action buttons rendered under the card. An entry is either an object or a "
+        "one-line string:\n"
+        "  {\"label\": \"Open the thread\", \"url\": \"https://...\"}  -> opens the default "
+        "browser, where the session is already logged in\n"
+        "  {\"label\": \"Copy SN\", \"copy\": \"SN123456\"}           -> copies to the clipboard\n"
+        "  {\"label\": \"Close\"}                                     -> dismisses the card\n"
+        "  \"Label | https://... | primary\"                          -> same thing, one line\n"
+        "Optional style: primary | secondary | danger (the first button defaults to primary). "
+        "A button is how a card becomes actionable: show_popup renders plain text, so use "
+        "show_docs or this array when Wael has to click something. The button does not reply "
+        "to you: it opens a page or copies text. Everything the agent must learn has to be "
+        "written in the card itself."
+    ),
+    "items": {
+        "oneOf": [
+            {
+                "type": "object",
+                "properties": {
+                    "label": {"type": "string", "description": "Button text, 40 chars max"},
+                    "url": {"type": "string", "description": "http(s) URL opened in the default browser"},
+                    "copy": {"type": "string", "description": "Text copied to the clipboard"},
+                    "action": {"type": "string", "enum": ["open", "copy", "dismiss"], "description": "Alternative to url/copy"},
+                    "value": {"type": "string", "description": "Target for action=open|copy"},
+                    "style": {"type": "string", "enum": ["primary", "secondary", "danger"]},
+                },
+                "required": ["label"],
+            },
+            {"type": "string", "description": "One-line form: \"Label | url-or-copy:value | style\""},
+        ]
+    },
+}
+
+
+def _buttons(args: dict) -> list | None:
+    raw = args.get("buttons")
+    return raw if isinstance(raw, list) and raw else None
+
 # ─── MCP Protocol Helpers ───────────────────────────────────────────────────
 
 
@@ -121,6 +163,7 @@ def handle_show_popup(args: dict[str, Any]) -> dict:
         "duration": duration,
         "source": source,
         "screen": screen,
+        "buttons": _buttons(args),
     })
     text = "Popup displayed on screen." if result.get("ok") else f"Failed: {result.get('error')}"
     return {"content": [{"type": "text", "text": text}], "isError": not result.get("ok", False)}
@@ -147,6 +190,7 @@ def handle_show_docs(args: dict[str, Any]) -> dict:
         "duration": duration,
         "source": source,
         "screen": screen,
+        "buttons": _buttons(args),
     })
     text = "Docs popup displayed on screen." if result.get("ok") else f"Failed: {result.get('error')}"
     return {"content": [{"type": "text", "text": text}], "isError": not result.get("ok", False)}
@@ -203,7 +247,10 @@ TOOLS: dict[str, dict] = {
             "Show a quick notification popup on Wael's macOS screen via a native "
             "Electron window (dark glassy card, top-right, auto-dismiss). Use it to "
             "alert Wael of important information: task done, deploy finished, error "
-            "found, etc."
+            "found, etc. Add `buttons` to make the card actionable: a button can open "
+            "an http(s) URL in his real browser (where his sessions are logged in), copy "
+            "a value to the clipboard, or dismiss the card. The message body stays plain "
+            "text — for a link inside the text or a markdown report, use show_docs."
         ),
         "inputSchema": {
             "type": "object",
@@ -218,6 +265,7 @@ TOOLS: dict[str, dict] = {
                 "duration": {"type": "number", "description": "Seconds before auto-dismiss (default 8, max 300)"},
                 "source": {"type": "string", "description": "Origin chip label, e.g. 'Gilfoyle', 'Deploy'"},
                 "screen": {"type": ["string", "number", "null"], "description": "Display id, index, label, 'primary', or 'focused'. Omit for primary."},
+                "buttons": BUTTONS_SCHEMA,
             },
             "required": ["title"],
         },
@@ -229,7 +277,12 @@ TOOLS: dict[str, dict] = {
             "Show a larger documentation-style popup on Wael's macOS screen that renders "
             "MARKDOWN (headings, lists, code blocks, links, quotes). Use it to surface rich "
             "information: a summary report, API results, a changelog, key findings. Stays "
-            "longer on screen than show_popup."
+            "longer on screen than show_popup.\n"
+            "BUTTONS: a fenced block tagged `buttons` renders real action buttons in place, "
+            "one per line, e.g. ```buttons\\nOpen the thread | https://example.com\\nCopy SN | "
+            "copy:SN123\\nClose\\n```. The same buttons can also be passed through the "
+            "`buttons` parameter. A markdown [link](url) is clickable too and opens the "
+            "default browser, but a button is louder and survives a 480px card better."
         ),
         "inputSchema": {
             "type": "object",
@@ -244,6 +297,7 @@ TOOLS: dict[str, dict] = {
                 "duration": {"type": "number", "description": "Seconds before auto-dismiss (default 30, max 300)"},
                 "source": {"type": "string", "description": "Origin chip label"},
                 "screen": {"type": ["string", "number", "null"], "description": "Display id, index, label, 'primary', or 'focused'. Omit for primary."},
+                "buttons": BUTTONS_SCHEMA,
             },
             "required": ["title", "markdown"],
         },
@@ -297,7 +351,7 @@ def main() -> None:
                 "id": msg_id,
                 "result": {
                     "protocolVersion": "2024-11-05",
-                    "serverInfo": {"name": "macos-popup", "version": "1.0.0"},
+                    "serverInfo": {"name": "macos-popup", "version": "1.1.0"},
                     "capabilities": {"tools": {}},
                 },
             })

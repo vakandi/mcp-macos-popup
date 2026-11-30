@@ -152,6 +152,22 @@
   .tok-del   { color: #ff7b72; }
   .tok-hunk  { color: #79c0ff; }
 
+  /* diagrams — a ```mermaid fence becomes real SVG; the code block is the fallback */
+  .md .mermaid-block {
+    margin: 9px 0; padding: 10px 8px; border: 1px solid var(--border); border-radius: 9px;
+    background: rgba(0,0,0,0.28); overflow-x: auto; text-align: center;
+  }
+  .md .mermaid-block svg { max-width: 100%; height: auto; display: inline-block; }
+  .md .mermaid-block svg .edgeLabel,
+  .md .mermaid-block svg .label { background: transparent !important; }
+  .md pre.diagram-pending { opacity: 0.4; transition: opacity 0.15s ease; }
+  .md pre.diagram-failed { border-color: rgba(255,69,58,0.45); }
+  .md pre.diagram-failed::after {
+    content: "diagram invalide — source affichée";
+    position: absolute; top: 6px; right: 10px;
+    font-size: 9px; letter-spacing: 0.4px; color: rgba(255,69,58,0.8);
+  }
+
   /* tables */
   .md-table-wrap {
     margin: 9px 0; overflow-x: auto;
@@ -196,6 +212,29 @@
     color: #fff; transform: translateY(1px); margin-right: 5px;
   }
   .md .task-box.checked { background: var(--success); border-color: var(--success); }
+
+  /* ── Action buttons ── */
+  .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .md .buttons { margin-top: 14px; }
+  .btn {
+    -webkit-app-region: no-drag;
+    font: inherit; font-size: 12px; font-weight: 600; letter-spacing: 0.1px;
+    padding: 7px 13px; border-radius: 9px; cursor: pointer;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.08); color: var(--text);
+    transition: background 0.15s ease, transform 0.08s ease, border-color 0.15s ease;
+    max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .btn:hover { background: rgba(255, 255, 255, 0.16); }
+  .btn:active { transform: scale(0.97); }
+  .btn.primary { color: #fff; border-color: transparent; }
+  .level-info    .btn.primary { background: var(--info); }
+  .level-success .btn.primary { background: var(--success); }
+  .level-warning .btn.primary { background: var(--warning); color: #1b1200; }
+  .level-error   .btn.primary { background: var(--error); }
+  .btn.danger { color: #ff8a80; border-color: rgba(255, 69, 58, 0.35); }
+  .btn.danger:hover { background: rgba(255, 69, 58, 0.18); }
+  .btn.done { background: var(--success); border-color: transparent; color: #fff; }
 
   /* ── Progress bar ── */
   .progress { position: absolute; left: 0; right: 0; bottom: 0; height: 2.5px; background: rgba(255,255,255,0.06); }
@@ -552,6 +591,106 @@
     return { html, next: i };
   }
 
+  // ── Action buttons ────────────────────────────────────────────────────────
+  // One button = one line:   Label | target | style
+  //   target  https://…  → opens the default browser (logged-in session)
+  //           copy:…     → copies the value to the clipboard
+  //           dismiss    → closes the card (default when no target)
+  //   style   primary | secondary | danger   (first button defaults to primary)
+  const BTN_STYLES = new Set(["primary", "secondary", "danger"]);
+
+  function parseButtonLine(raw) {
+    const parts = String(raw == null ? "" : raw).split("|").map((s) => s.trim());
+    if (!parts.length || !parts[0]) return null;
+    const label = parts[0].slice(0, 60);
+    const target = (parts[1] || "dismiss").trim();
+    let style = (parts[2] || "").toLowerCase();
+    if (!BTN_STYLES.has(style)) style = "";
+    let action = "dismiss", value = "";
+    if (/^https?:\/\//i.test(target)) { action = "open"; value = target; }
+    else if (/^copy:/i.test(target)) { action = "copy"; value = target.slice(5).trim(); }
+    else if (target && target !== "dismiss") { action = "copy"; value = target; }
+    return { label, action, value, style };
+  }
+
+  function renderButton(btn, index) {
+    const style = btn.style || (index === 0 ? "primary" : "secondary");
+    const cls = style === "secondary" ? "btn" : "btn " + style;
+    const act = escapeHtml(JSON.stringify({ action: btn.action, value: btn.value }));
+    return `<button class="${cls}" type="button" data-act="${act}">${escapeHtml(btn.label)}</button>`;
+  }
+
+  function renderButtons(list) {
+    const items = (Array.isArray(list) ? list : [])
+      .map((b) => (typeof b === "string" ? parseButtonLine(b) : b && b.label ? b : null))
+      .filter(Boolean)
+      .slice(0, 4);
+    if (!items.length) return "";
+    return `<div class="buttons">${items.map(renderButton).join("")}</div>`;
+  }
+
+  // ── Diagrams ──────────────────────────────────────────────────────────────
+  // A ```mermaid fence is rendered to SVG by mermaid. The 3.3 MB bundle is
+  // lazy-loaded: a card without a diagram pays nothing. Any failure (missing
+  // dependency, invalid syntax) keeps the plain code block, never a blank card.
+  const DIAGRAM_LANGS = new Set(["mermaid", "mmd", "flowchart", "graph", "sequencediagram", "sequence", "gantt", "pie", "classdiagram", "statediagram", "er", "journey"]);
+  let mermaidLoader = null;
+  let diagramSeq = 0;
+
+  function loadMermaid() {
+    if (window.mermaid) return Promise.resolve(window.mermaid);
+    if (mermaidLoader) return mermaidLoader;
+    mermaidLoader = new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = "node_modules/mermaid/dist/mermaid.min.js";
+      s.onload = () => {
+        if (!window.mermaid) return reject(new Error("mermaid unavailable"));
+        try {
+          window.mermaid.initialize({
+            startOnLoad: false,
+            theme: "dark",
+            securityLevel: "strict",
+            fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif',
+            flowchart: { curve: "basis", padding: 10, nodeSpacing: 38, rankSpacing: 52, useMaxWidth: true },
+            sequence: { useMaxWidth: true, actorFontSize: 13, noteFontSize: 12, messageFontSize: 12 },
+            themeVariables: { fontSize: "13px", background: "transparent" },
+          });
+        } catch (_) {}
+        resolve(window.mermaid);
+      };
+      s.onerror = () => reject(new Error("mermaid load failed"));
+      document.head.appendChild(s);
+    });
+    return mermaidLoader;
+  }
+
+  function enhanceDiagrams(root) {
+    const blocks = Array.from(root.querySelectorAll("pre[data-lang]")).filter((pre) =>
+      DIAGRAM_LANGS.has(String(pre.dataset.lang || "").toLowerCase()));
+    if (!blocks.length) return;
+    const sources = blocks.map((pre) => String(pre.textContent || "").trim());
+    blocks.forEach((pre) => pre.classList.add("diagram-pending"));
+    loadMermaid()
+      .then(async (mm) => {
+        for (let n = 0; n < blocks.length; n++) {
+          const pre = blocks[n];
+          if (!pre.isConnected) continue;
+          const id = "diagram-" + Date.now() + "-" + diagramSeq++;
+          try {
+            const { svg } = await mm.render(id, sources[n]);
+            const wrap = document.createElement("div");
+            wrap.className = "mermaid-block";
+            wrap.innerHTML = svg;
+            pre.replaceWith(wrap);
+          } catch (_) {
+            pre.classList.remove("diagram-pending");
+            pre.classList.add("diagram-failed");
+          }
+        }
+      })
+      .catch(() => blocks.forEach((p) => p.classList.remove("diagram-pending")));
+  }
+
   function renderBlocks(lines) {
     let html = "", i = 0;
 
@@ -571,6 +710,11 @@
           if (close && close[1][0] === marker && close[1].length >= len) { i++; break; }
           buf.push(lines[i]);
           i++;
+        }
+        // ```buttons → real action buttons, one per line.
+        if (lang === "buttons") {
+          html += renderButtons(buf);
+          continue;
         }
         const label = lang ? ` data-lang="${escapeHtml(lang)}"` : "";
         html += `<pre${label}><code>${highlightCode(buf.join("\n"), lang)}</code></pre>`;
@@ -680,9 +824,15 @@
     if (data.mode === "docs") {
       body.classList.add("md");
       body.innerHTML = renderMarkdown(data.markdown || "");
+      enhanceDiagrams(body);
     } else {
       body.innerHTML = '<div class="notify-msg"></div>';
       body.firstChild.textContent = data.message || "";
+    }
+
+    // Declarative buttons from the `buttons` parameter (rendered after the body).
+    if (Array.isArray(data.buttons) && data.buttons.length) {
+      body.insertAdjacentHTML("beforeend", renderButtons(data.buttons));
     }
 
     // Countdown bar.
@@ -696,9 +846,25 @@
     document.getElementById("close").addEventListener("click", () => window.popup.sendHeight(-1));
     if (data.mode === "notify") {
       card.addEventListener("click", (e) => {
-        if (!e.target.closest("a")) window.popup.sendHeight(-1);
+        if (!e.target.closest("a, .btn")) window.popup.sendHeight(-1);
       });
     }
+
+    // Button actions: open in the default browser, copy to clipboard, or dismiss.
+    card.addEventListener("click", (e) => {
+      const btn = e.target.closest(".btn");
+      if (!btn) return;
+      let act = {};
+      try { act = JSON.parse(btn.dataset.act || "{}"); } catch (_) {}
+      if (!act.action || act.action === "dismiss") return window.popup.sendHeight(-1);
+      window.popup.buttonAction(act);
+      if (act.action === "copy") {
+        const label = btn.textContent;
+        btn.classList.add("done");
+        btn.textContent = "\u2713";
+        setTimeout(() => { btn.classList.remove("done"); btn.textContent = label; }, 1200);
+      }
+    });
 
     // Measure real content height and report it. Two rAFs: the first layout
     // pass can still shift a few px while code/font metrics settle. The

@@ -1,7 +1,7 @@
 {
   "name": "mcp-macos-popup",
-  "version": "1.0.1",
-  "description": "MCP server for native macOS popup notifications, with multi-screen support",
+  "version": "1.2.0",
+  "description": "MCP server for native macOS popup notifications with rich markdown (tables, mermaid diagrams), action buttons and multi-screen support",
   "main": "server.py",
   "bin": {
     "mcp-macos-popup": "bin/mcp-macos-popup.js"
@@ -37,6 +37,7 @@
     "node": ">=18"
   },
   "dependencies": {
-    "electron": "^33.0.0"
+    "electron": "^33.0.0",
+    "mermaid": "^10.9.5"
   }
 }

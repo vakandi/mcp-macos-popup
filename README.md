@@ -14,6 +14,27 @@ It shows dark glassy popup cards on macOS and lets an AI agent target a specific
 
 `show_popup` and `show_docs` accept an optional `screen` argument: display id, index, label, `primary`, or `focused`.
 
+## Markdown surface (`show_docs`)
+
+The docs card renders more than a notification has any right to:
+
+- headings (ATX and setext), horizontal rules, hard breaks, escapes
+- nested / ordered / task lists
+- tables with per-column alignment, inline code and bold inside cells
+- blockquotes, nested — `>`, `>>`, `>>>` render as indented rails
+- fenced code with a language label and token highlighting for
+  js/ts/py/rs/go/sh/sql/java/swift/c/cpp/csharp/php/rb/json/yaml/toml/ini/html/css/md,
+  plus `diff` colouring
+- inline code spans with one, two or three backticks
+- **mermaid diagrams**: a ` ```mermaid ` fence is rendered to SVG (flowchart, sequence,
+  state, ER, gantt, pie, class). Mermaid is lazy-loaded, dark-themed and sandboxed with
+  `securityLevel: strict`; invalid syntax keeps the source visible in a red-bordered block
+- a ` ```buttons ` fence renders real action buttons, one per line: `Label | target | style`
+  where `target` is an `https://` URL or `copy:value`
+
+Raw HTML is escaped, not rendered.
+
+
 ## Install
 
 ```bash

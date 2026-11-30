@@ -5,4 +5,6 @@ contextBridge.exposeInMainWorld("popup", {
   onData: (cb) => ipcRenderer.on("popup-data", (_e, data) => cb(data)),
   onFadeOut: (cb) => ipcRenderer.on("fade-out", () => cb()),
   sendHeight: (h) => ipcRenderer.send("content-height", Math.ceil(h)),
+  // Action buttons: { action: "open" | "copy", value } handled by the main process.
+  buttonAction: (payload) => ipcRenderer.send("button-action", payload),
 });
