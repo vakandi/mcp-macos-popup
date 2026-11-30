@@ -37,13 +37,17 @@ BUTTONS_SCHEMA = {
         "  {\"label\": \"Open the thread\", \"url\": \"https://...\"}  -> opens the default "
         "browser, where the session is already logged in\n"
         "  {\"label\": \"Copy SN\", \"copy\": \"SN123456\"}           -> copies to the clipboard\n"
+        "  {\"label\": \"Confirm\", \"trigger\": {\"agent\": \"refund-ops\", \"prompt\": \"...\"}} "
+        "-> triggers a subworker through EliaTopBar (Devin or Bun bridge, following the agent config)\n"
+        "  {\"label\": \"Confirm\", \"url\": \"elia-subworker-trigger:refund-ops?prompt=...\"} -> same\n"
         "  {\"label\": \"Close\"}                                     -> dismisses the card\n"
         "  \"Label | https://... | primary\"                          -> same thing, one line\n"
+        "  \"Confirm | elia-subworker-trigger:refund-ops?prompt=... | primary\" -> trigger, one line\n"
         "Optional style: primary | secondary | danger (the first button defaults to primary). "
         "A button is how a card becomes actionable: show_popup renders plain text, so use "
-        "show_docs or this array when Wael has to click something. The button does not reply "
-        "to you: it opens a page or copies text. Everything the agent must learn has to be "
-        "written in the card itself."
+        "show_docs or this array when Wael has to click something. A trigger button IS the "
+        "confirmation: it sends the prompt to the named agent, and the card animates while the "
+        "call runs. Everything the agent must learn has to be written in the card itself."
     ),
     "items": {
         "oneOf": [
@@ -51,15 +55,25 @@ BUTTONS_SCHEMA = {
                 "type": "object",
                 "properties": {
                     "label": {"type": "string", "description": "Button text, 40 chars max"},
-                    "url": {"type": "string", "description": "http(s) URL opened in the default browser"},
+                    "url": {"type": "string", "description": "http(s) URL opened in the default browser, or an elia-subworker-trigger: href"},
                     "copy": {"type": "string", "description": "Text copied to the clipboard"},
-                    "action": {"type": "string", "enum": ["open", "copy", "dismiss"], "description": "Alternative to url/copy"},
-                    "value": {"type": "string", "description": "Target for action=open|copy"},
+                    "trigger": {
+                        "type": "object",
+                        "description": "Trigger a subworker on click. The prompt is passed verbatim; the run routes through EliaTopBar so Devin/opencode follows the agent config.",
+                        "properties": {
+                            "agent": {"type": "string", "description": "Subworker name, e.g. gilfoyle, refund-ops, deploymates-watch"},
+                            "prompt": {"type": "string", "description": "Prompt sent to the agent (max 16000 chars)"},
+                            "url": {"type": "string", "description": "Optional http(s) URL opened after the trigger is accepted"},
+                        },
+                        "required": ["agent"],
+                    },
+                    "action": {"type": "string", "enum": ["open", "copy", "trigger", "dismiss"], "description": "Alternative to url/copy/trigger"},
+                    "value": {"type": "string", "description": "Target for action=open|copy, or an elia-subworker-trigger: href for action=trigger"},
                     "style": {"type": "string", "enum": ["primary", "secondary", "danger"]},
                 },
                 "required": ["label"],
             },
-            {"type": "string", "description": "One-line form: \"Label | url-or-copy:value | style\""},
+            {"type": "string", "description": "One-line form: \"Label | url-or-copy:value-or-trigger-href | style\""},
         ]
     },
 }
@@ -287,8 +301,11 @@ TOOLS: dict[str, dict] = {
             "alert Wael of important information: task done, deploy finished, error "
             "found, etc. Add `buttons` to make the card actionable: a button can open "
             "an http(s) URL in his real browser (where his sessions are logged in), copy "
-            "a value to the clipboard, or dismiss the card. The message body stays plain "
-            "text — for a link inside the text or a markdown report, use show_docs."
+            "a value to the clipboard, trigger a subworker with a prompt, or dismiss the "
+            "card. A trigger uses the `elia-subworker-trigger:` scheme (or a `trigger` "
+            "object) and calls EliaTopBar, which routes to Devin or the Bun bridge "
+            "following the agent config. The message body stays plain text — for a link "
+            "inside the text or a markdown report, use show_docs."
         ),
         "inputSchema": {
             "type": "object",
@@ -325,7 +342,15 @@ TOOLS: dict[str, dict] = {
             "one per line, e.g. ```buttons\\nOpen the thread | https://example.com\\nCopy SN | "
             "copy:SN123\\nClose\\n```. The same buttons can also be passed through the "
             "`buttons` parameter. A markdown [link](url) is clickable too and opens the "
-            "default browser, but a button is louder and survives a 480px card better."
+            "default browser, but a button is louder and survives a 480px card better.\n"
+            "TRIGGER: a link or button whose target starts with `elia-subworker-trigger:` "
+            "does not open a browser. Grammar: "
+            "`elia-subworker-trigger:<agent>?prompt=<percent-encoded>&url=<optional http(s)>`. "
+            "Clicking sends the prompt to the named subworker through EliaTopBar (Devin or "
+            "the Bun bridge, following the agent config) and animates the button. Use it to "
+            "make Wael confirm a next action with one click: the prompt must be explicit and "
+            "self-contained, because the agent receives exactly that text. Percent-encode the "
+            "prompt (spaces %20, `+` %2B, `)` %29 in Markdown links)."
         ),
         "inputSchema": {
             "type": "object",
@@ -367,6 +392,10 @@ TOOLS: dict[str, dict] = {
             "of CSS properties (no position, no url(), no @import), no script, no iframe, "
             "no form, no event handler, no data-* attribute. A dropped tag is unwrapped, "
             "its text survives.\n"
+            "TRIGGER: an <a href=\"elia-subworker-trigger:...\"> is kept by the sanitizer "
+            "and triggers the named subworker on click (same grammar as show_docs: agent, "
+            "percent-encoded prompt, optional http(s) url). Use the `buttons` parameter for "
+            "a louder confirmation.\n"
             "Utility classes provided by the card: .row .between .grid .grid-2 .grid-3 "
             ".card .kpi .kpi-label .pill .pill.ok|.warn|.bad .bar>.bar i .muted .mono "
             ".right .center .small. Inline style is allowed for the rest."

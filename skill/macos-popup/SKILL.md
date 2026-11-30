@@ -1,7 +1,7 @@
 ---
 name: macos-popup
 description: >-
-  Show a native macOS popup on Wael's screen through the macos-popup MCP — a short notification card (show_popup), a Markdown report (show_docs), or a sanitized HTML dashboard (show_html) for KPI tiles, badges, event lists and dossier boards — and manage what is on screen (list_screens, get_focused_screen, dismiss_all_popups). Use this whenever a task finishes, a long build or deploy lands, a job needs to surface a result, an error needs eyes now, a report should be readable without hunting the chat, or a popup must be aimed at a specific monitor. Trigger on "notify me", "popup", "affiche un popup", "mets un popup", "préviens-moi quand c'est fini", "montre-moi le rapport à l'écran", "affiche ça", "ping me when done", or any moment the result matters more on his display than in the transcript — even when he never names the skill or the MCP. Also use it when it is loaded alongside another skill with no explicit request: that is the signal to keep the user informed on screen as that run progresses.
+  Show a native macOS popup on Wael's screen through the macos-popup MCP — a short notification card (show_popup), a Markdown report (show_docs), or a sanitized HTML dashboard (show_html) for KPI tiles, badges, event lists and dossier boards — and manage what is on screen (list_screens, get_focused_screen, dismiss_all_popups). Use this whenever a task finishes, a long build or deploy lands, a job needs to surface a result, an error needs eyes now, a report should be readable without hunting the chat, or a popup must be aimed at a specific monitor. Trigger on "notify me", "popup", "affiche un popup", "mets un popup", "préviens-moi quand c'est fini", "montre-moi le rapport à l'écran", "affiche ça", "ping me when done", or any moment the result matters more on his display than in the transcript — even when he never names the skill or the MCP. Cards can carry `elia-subworker-trigger:` links and buttons that send a prompt to a named subworker on click (Devin or opencode, following the agent config), so Wael confirms the next action without typing in the chat. Also use it when it is loaded alongside another skill with no explicit request: that is the signal to keep the user informed on screen as that run progresses.
 compatibility: mcp-cli with the macos-popup server registered (already set up at /Users/vakandi/.config/mcp/mcp_servers.json); python3 for the helper script; no network, no credentials.
 ---
 
@@ -96,12 +96,68 @@ Fermer
 ````
 
 Line grammar: `Label | target | style`. `target` is `https://…` (opens the default
-browser), `copy:<value>` (clipboard), or empty/`dismiss` (closes the card). `style` is
-`primary` (the default on the first button), `secondary` or `danger`. Max 4 buttons, label
-≤ 60 chars; a non-http URL is dropped by both the server and the daemon.
+browser), `copy:<value>` (clipboard), `elia-subworker-trigger:…` (triggers an agent — see
+below), or empty/`dismiss` (closes the card). `style` is `primary` (the default on the
+first button), `secondary` or `danger`. Max 4 buttons, label ≤ 60 chars; any other scheme
+is dropped by both the server and the daemon.
 
-A button never replies to the agent: the card stays one-way. Anything that needs a `go` or a
-choice is still decided in the chat — the button only saves him the copy-paste.
+A normal button never replies to the agent: it opens a page or copies text. A **trigger**
+button is the exception — it *is* the confirmation, and it sends a prompt to a named
+subworker. That is how Wael says `go` with one click instead of typing it in the chat.
+
+## Trigger an agent from the card — `elia-subworker-trigger:`
+
+A link or a button whose target starts with `elia-subworker-trigger:` does not open a
+browser. On click it sends a prompt to a named subworker through **EliaTopBar** (local
+endpoint `127.0.0.1:5790`), which routes the run exactly like the menu: `devin acp` when a
+Devin model is configured, the Bun bridge (`:5656`) otherwise. If EliaTopBar is not running,
+the daemon falls back to the Bun bridge directly.
+
+Grammar:
+
+```
+elia-subworker-trigger:<agent>?prompt=<percent-encoded>&url=<optional http(s)>
+```
+
+- `<agent>` — a subworker name (`gilfoyle`, `refund-ops`, `deploymates-watch`, …), checked
+  against `^[a-z0-9][a-z0-9_-]{0,63}$`.
+- `prompt` — sent verbatim to the agent. Percent-encode it. Spaces can stay as `%20`;
+  `+` must be `%2B` (it decodes to a space), and `)` must be `%29` inside a Markdown link.
+  Max 16 000 chars.
+- `url` — optional `http(s)` URL opened in the default browser **after** the trigger is
+  accepted. Use it when the confirmation should also land him on the dossier.
+- `agent` can also be given as a query parameter: `elia-subworker-trigger:?agent=…&prompt=…`.
+
+Three ways to write it:
+
+```markdown
+[Confirmer l'envoi](elia-subworker-trigger:refund-ops?prompt=Confirme%20l%27envoi%20du%20dossier%20Xiaomi%20%238R50)
+```
+
+```html
+<a href="elia-subworker-trigger:gilfoyle?prompt=Regarde%20le%20build%20qui%20casse">Lancer Gilfoyle</a>
+```
+
+```buttons
+Confirmer | elia-subworker-trigger:refund-ops?prompt=... | primary
+Ouvrir le dossier | https://... | secondary
+Fermer
+```
+
+Or structured, without encoding the prompt yourself:
+
+```json
+{"label":"Confirmer","trigger":{"agent":"refund-ops","prompt":"Confirme l'envoi du dossier Xiaomi #8R50 puis exécute les étapes 1-3."},"style":"primary"}
+```
+
+What happens on click: the button (or link) shows a spinner, then `✓ <route>` when the
+trigger is accepted, or `✗ <reason>` when it fails. The card stays one-way — the agent's
+answer arrives in its own run, not in the popup. Write the prompt as a complete,
+self-contained instruction: the agent receives exactly that text, with no chat context.
+
+Use it for **next-action confirmations**: a refund dossier ready to send, a deploy to
+approve, a file to publish, a run to relaunch. Never use it to trigger something that
+itself needs another confirmation — the click is the confirmation.
 
 ## Levels, duration, source
 
@@ -428,8 +484,10 @@ What makes these cards status and not noise:
 - the same fact never gets two cards; a change of plan is a new card, a repetition is not
 - during a long silent phase, one honest heartbeat beats five invented updates
 
-The card is one-way: if the run needs a decision, say it on the card **and** stop for the
-answer in the chat — the popup does not reply.
+The card is one-way except for triggers: if the run needs a decision, put the next action
+on a `elia-subworker-trigger:` button. Wael clicks it, the agent receives the prompt, and
+the run continues without a chat round-trip. Anything that cannot be expressed as a
+self-contained prompt still stops for the answer in the chat.
 
 ## Do not turn the screen into noise
 
@@ -441,7 +499,8 @@ The only exception is the status-channel case above, where Wael loaded this skil
 updates: there the cadence is the job — still milestone-driven, still never a card with
 nothing new in it.
 
-And never a popup for something only the chat can answer — the card cannot be replied
-to, so anything needing a choice or a `go` stays in the conversation.
+And never a popup for something only the chat can answer — a normal card cannot be replied
+to. A `elia-subworker-trigger:` button is the one exception: it carries the `go` as a
+prompt and sends it to the agent on click.
 
 See `references/api.md` for the full parameter surface and the daemon internals.

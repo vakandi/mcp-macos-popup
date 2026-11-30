@@ -7,4 +7,6 @@ contextBridge.exposeInMainWorld("popup", {
   sendHeight: (h) => ipcRenderer.send("content-height", Math.ceil(h)),
   // Action buttons: { action: "open" | "copy", value } handled by the main process.
   buttonAction: (payload) => ipcRenderer.send("button-action", payload),
+  // `elia-subworker-trigger:` — { agent, prompt, url? } → EliaTopBar → Bun/Devin.
+  subworkerTrigger: (payload) => ipcRenderer.invoke("subworker-trigger", payload),
 });

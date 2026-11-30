@@ -10,13 +10,18 @@
  *   GET  /screens         -> list every display + the focused one
  *   GET  /focused_screen  -> the display that currently has focus
  *   POST /popup           -> create a popup {mode,title,message,markdown,level,duration,source,screen,buttons}
- *                            buttons: [{label,url|copy|action+value,style}] or "Label | url | style"
+ *                            buttons: [{label,url|copy|trigger|action+value,style}] or "Label | url | style"
  *                            fenced ```buttons blocks in markdown render the same thing.
+ *                            url/target may be an elia-subworker-trigger: href; trigger is
+ *                            {agent,prompt,url?} and posts to EliaTopBar :5790 (Devin/opencode
+ *                            routing) with the Bun bridge :5656 as fallback.
  *   POST /dismiss_all     -> close every open popup
  */
 
-const { app, BrowserWindow, screen, nativeTheme, shell, clipboard } = require("electron");
+const { app, BrowserWindow, screen, nativeTheme, shell, clipboard, ipcMain } = require("electron");
 const http = require("http");
+const fs = require("fs");
+const os = require("os");
 const path = require("path");
 
 const PORT = parseInt(process.env.POPUP_PORT || "5789", 10);
@@ -135,6 +140,160 @@ function closePopup(item) {
 
 const BUTTON_STYLES = new Set(["primary", "secondary", "danger"]);
 
+// ─── Subworker triggers ─────────────────────────────────────────────────────
+//
+// A card can carry `elia-subworker-trigger:<agent>?prompt=…&url=…` as a link
+// or a button. Clicking it must NOT open a browser: it calls the EliaTopBar
+// local endpoint (127.0.0.1:5790), which routes the run exactly like the menu
+// does — `devin acp` when a Devin model is configured, the Bun bridge
+// otherwise. If EliaTopBar is not running, the same call falls back to the Bun
+// bridge on 5656 (same trigger, minus the Devin routing).
+//
+// The prompt is percent-encoded. `+` is decoded as a space by URLSearchParams,
+// so a literal plus must be written `%2B`.
+const TRIGGER_SCHEME = "elia-subworker-trigger:";
+const TOPBAR_TRIGGER_URL = process.env.ELIA_TOPBAR_TRIGGER_URL || "http://127.0.0.1:5790";
+const BUN_CONTROL_URL = process.env.ELIA_CONTROL_URL || "http://127.0.0.1:5656";
+const AGENT_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
+
+function normalizeTrigger(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const agent = String(raw.agent || "").trim();
+  if (!AGENT_RE.test(agent)) return null;
+  let prompt = String(raw.prompt == null ? "" : raw.prompt);
+  if (prompt.length > 16000) prompt = prompt.slice(0, 16000);
+  let url = String(raw.url || "").trim();
+  if (url && !/^https?:\/\//i.test(url)) url = "";
+  return { agent, prompt, url };
+}
+
+function parseTriggerHref(href) {
+  const text = String(href || "").trim();
+  if (!text.toLowerCase().startsWith(TRIGGER_SCHEME)) return null;
+  let rest = text.slice(TRIGGER_SCHEME.length);
+  if (rest.startsWith("//")) rest = rest.slice(2);
+  const queryAt = rest.indexOf("?");
+  const pathAgent = queryAt === -1 ? rest : rest.slice(0, queryAt);
+  const query = queryAt === -1 ? "" : rest.slice(queryAt + 1);
+  let params;
+  try { params = new URLSearchParams(query); } catch (_) { return null; }
+  let agent = (params.get("agent") || pathAgent || "").trim();
+  try { agent = decodeURIComponent(agent); } catch (_) { /* keep raw */ }
+  return normalizeTrigger({
+    agent,
+    prompt: params.get("prompt") || "",
+    url: params.get("url") || params.get("open") || "",
+  });
+}
+
+let tokenCache = { value: "", at: 0 };
+function eliaToken() {
+  if (process.env.ELIA_AUTH_TOKEN) return process.env.ELIA_AUTH_TOKEN.trim();
+  if (tokenCache.value && Date.now() - tokenCache.at < 60_000) return tokenCache.value;
+  try {
+    const envPath = path.join(os.homedir(), "Documents", "subworker-opencode-rust", ".env");
+    const text = fs.readFileSync(envPath, "utf8");
+    const match = /^\s*ELIA_AUTH_TOKEN\s*=\s*(.+?)\s*$/m.exec(text);
+    if (match) {
+      tokenCache = { value: match[1].trim().replace(/^["']|["']$/g, ""), at: Date.now() };
+      return tokenCache.value;
+    }
+  } catch (_) { /* no .env: the bridge will answer 401 */ }
+  return "";
+}
+
+function postTrigger(base, agent, prompt, timeoutMs = 6000) {
+  return new Promise((resolve) => {
+    let url;
+    try {
+      url = new URL(base.replace(/\/+$/, "") + "/trigger/" + encodeURIComponent(agent));
+    } catch (err) {
+      return resolve({ ok: false, error: String(err) });
+    }
+    const token = eliaToken();
+    const body = JSON.stringify({ prompt: prompt || "" });
+    const headers = {
+      "Content-Type": "application/json",
+      "Content-Length": Buffer.byteLength(body),
+    };
+    if (token) {
+      headers.Authorization = "Bearer " + token;
+      headers["X-Elia-Token"] = token;
+    }
+    const req = http.request({
+      hostname: url.hostname,
+      port: url.port || 80,
+      path: url.pathname + url.search,
+      method: "POST",
+      headers,
+      timeout: timeoutMs,
+    }, (res) => {
+      let text = "";
+      res.setEncoding("utf8");
+      res.on("data", (chunk) => {
+        text += chunk;
+        if (text.length > 64 * 1024) req.destroy();
+      });
+      res.on("end", () => {
+        let parsed = null;
+        try { parsed = JSON.parse(text); } catch (_) { /* keep text */ }
+        resolve({
+          ok: res.statusCode >= 200 && res.statusCode < 300,
+          status: res.statusCode,
+          body: parsed || text.slice(0, 300),
+        });
+      });
+    });
+    req.on("timeout", () => req.destroy(new Error("timeout")));
+    req.on("error", (err) => resolve({ ok: false, error: String(err && err.message ? err.message : err) }));
+    req.write(body);
+    req.end();
+  });
+}
+
+async function triggerSubworker(raw) {
+  const payload = normalizeTrigger(raw);
+  if (!payload) return { ok: false, error: "invalid trigger payload" };
+
+  const topbar = await postTrigger(TOPBAR_TRIGGER_URL, payload.agent, payload.prompt);
+  let result = topbar;
+  let via = "topbar";
+
+  // EliaTopBar down or built without the endpoint: the Bun bridge is the same
+  // trigger path without the Devin routing. A 401 is not retried — the token
+  // is the same for both and a second call would fail identically.
+  if (!topbar.ok && (topbar.error || topbar.status === 404 || topbar.status === 503)) {
+    const bun = await postTrigger(BUN_CONTROL_URL, payload.agent, payload.prompt);
+    if (bun.ok || !topbar.error) {
+      result = bun;
+      via = "bun";
+    }
+  }
+
+  if (result.ok) {
+    if (payload.url) {
+      try { shell.openExternal(payload.url); } catch (_) { /* browser refused */ }
+    }
+    return {
+      ok: true,
+      agent: payload.agent,
+      via,
+      routed: (result.body && result.body.routed) || via,
+      status: result.status,
+    };
+  }
+  const detail = result.body && (result.body.error || result.body.message);
+  return {
+    ok: false,
+    agent: payload.agent,
+    via,
+    status: result.status,
+    error: String(detail || result.error || "trigger failed").slice(0, 120),
+  };
+}
+
+ipcMain.handle("subworker-trigger", (_event, payload) => triggerSubworker(payload));
+
 /**
  * Normalise the `buttons` payload into at most 4 safe entries.
  * Accepted shapes, per entry:
@@ -150,29 +309,38 @@ function sanitizeButtons(list) {
   const out = [];
   for (const raw of list) {
     if (out.length >= 4) break;
-    let label = "", action = "dismiss", value = "", style = "";
+    let label = "", action = "dismiss", value = "", style = "", trigger = null;
     if (typeof raw === "string") {
       const parts = raw.split("|").map((s) => s.trim());
       label = parts[0] || "";
       const target = parts[1] || "dismiss";
       style = (parts[2] || "").toLowerCase();
-      if (/^https?:\/\//i.test(target)) { action = "open"; value = target; }
+      if (target.toLowerCase().startsWith(TRIGGER_SCHEME)) { action = "trigger"; value = target; }
+      else if (/^https?:\/\//i.test(target)) { action = "open"; value = target; }
       else if (/^copy:/i.test(target)) { action = "copy"; value = target.slice(5).trim(); }
       else if (target && target !== "dismiss") { action = "copy"; value = target; }
     } else if (raw && typeof raw === "object") {
       label = String(raw.label || "").trim();
       style = String(raw.style || "").toLowerCase();
-      if (raw.url) { action = "open"; value = String(raw.url); }
+      if (raw.trigger && typeof raw.trigger === "object") {
+        trigger = normalizeTrigger(raw.trigger);
+        if (trigger) { action = "trigger"; }
+        else continue;
+      } else if (raw.url && String(raw.url).toLowerCase().startsWith(TRIGGER_SCHEME)) {
+        action = "trigger"; value = String(raw.url);
+      } else if (raw.url) { action = "open"; value = String(raw.url); }
       else if (raw.copy != null) { action = "copy"; value = String(raw.copy); }
       else if (raw.action === "open" && raw.value) { action = "open"; value = String(raw.value); }
+      else if (raw.action === "trigger" && raw.value) { action = "trigger"; value = String(raw.value); }
       else if (raw.action === "copy" && raw.value != null) { action = "copy"; value = String(raw.value); }
     }
     label = label.slice(0, 60);
     if (!label) continue;
     if (!BUTTON_STYLES.has(style)) style = "";
     if (action === "open" && !/^https?:\/\//i.test(value)) continue;
+    if (action === "trigger" && !trigger && !parseTriggerHref(value)) continue;
     if (action === "copy") value = value.slice(0, 2000);
-    out.push({ label, action, value, style });
+    out.push({ label, action, value, trigger, style });
   }
   return out;
 }
@@ -218,8 +386,23 @@ function createPopup(data) {
   // de Wael sont déjà ouvertes. Sans ce handler, Electron ouvre une BrowserWindow interne
   // sans aucun cookie : le bouton mène à une page déconnectée.
   win.webContents.setWindowOpenHandler(({ url }) => {
+    if (String(url).toLowerCase().startsWith(TRIGGER_SCHEME)) {
+      triggerSubworker(parseTriggerHref(url) || {});
+      return { action: "deny" };
+    }
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: "deny" };
+  });
+  // A link without target="_blank" would navigate the card itself; keep the
+  // trigger scheme and the browser handoff identical to the popup path.
+  win.webContents.on("will-navigate", (event, url) => {
+    if (String(url).toLowerCase().startsWith(TRIGGER_SCHEME)) {
+      event.preventDefault();
+      triggerSubworker(parseTriggerHref(url) || {});
+    } else if (/^https?:\/\//i.test(url)) {
+      event.preventDefault();
+      shell.openExternal(url);
+    }
   });
 
   const item = { win, height: 160, id, displayId, col: 0 };

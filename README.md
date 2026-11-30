@@ -31,7 +31,14 @@ The docs card renders more than a notification has any right to:
   state, ER, gantt, pie, class). Mermaid is lazy-loaded, dark-themed and sandboxed with
   `securityLevel: strict`; invalid syntax keeps the source visible in a red-bordered block
 - a ` ```buttons ` fence renders real action buttons, one per line: `Label | target | style`
-  where `target` is an `https://` URL or `copy:value`
+  where `target` is an `https://` URL, `copy:value`, or an
+  `elia-subworker-trigger:<agent>?prompt=…` href that triggers a subworker on click
+
+A trigger target does not open a browser: the daemon calls EliaTopBar on
+`127.0.0.1:5790`, which routes the prompt to `devin acp` or the Bun bridge following the
+agent config (fallback: Bun `:5656` directly). The prompt is percent-encoded; the button
+animates, then shows `✓` or `✗`. The same scheme works in a Markdown link, an HTML
+`<a href>`, and a `buttons` entry (`{"trigger":{"agent":…,"prompt":…}}`).
 
 Raw HTML is escaped in Markdown mode, not rendered.
 

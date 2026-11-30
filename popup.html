@@ -276,6 +276,26 @@
   .btn.danger:hover { background: rgba(255, 69, 58, 0.18); }
   .btn.done { background: var(--success); border-color: transparent; color: #fff; }
 
+  /* ── Subworker trigger feedback ── */
+  .btn.triggering, a.triggering { pointer-events: none; opacity: 0.75; cursor: progress; }
+  .btn.triggering::after {
+    content: ""; display: inline-block; width: 9px; height: 9px; margin-left: 6px;
+    border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+    vertical-align: -1px; animation: trigger-spin 0.6s linear infinite;
+  }
+  .btn.triggered, a.triggered { background: var(--success); border-color: transparent; color: #fff; animation: trigger-pop 0.35s ease; }
+  .btn.failed, a.failed { background: rgba(255, 69, 58, 0.92); border-color: transparent; color: #fff; animation: trigger-shake 0.35s ease; }
+  @keyframes trigger-spin { to { transform: rotate(360deg); } }
+  @keyframes trigger-pop { 0% { transform: scale(0.96); } 55% { transform: scale(1.05); } 100% { transform: scale(1); } }
+  @keyframes trigger-shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
+
+  /* Elia mark on every subworker-trigger control */
+  .btn.trigger-btn::before, a.trigger-link::before {
+    content: ""; display: inline-block; width: 14px; height: 14px; margin-right: 6px;
+    vertical-align: -2px; background: url("elia-icon.png") center / contain no-repeat;
+    border-radius: 50%;
+  }
+
   /* ── Progress bar ── */
   .progress { position: absolute; left: 0; right: 0; bottom: 0; height: 2.5px; background: rgba(255,255,255,0.06); }
   .progress-fill { height: 100%; width: 100%; border-radius: 0 2px 2px 0; }
@@ -302,6 +322,7 @@
 
 <script>
   const BADGES = { info: "i", success: "\u2713", warning: "!", error: "\u2715" };
+  const TRIGGER_SCHEME = "elia-subworker-trigger:";
 
   function escapeHtml(s) {
     return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -452,8 +473,11 @@
     // 2. Images, then links (recursive inline on the label).
     text = text.replace(/!\[([^\]]*)\]\(\s*([^)\s]+)(?:\s+"([^"]*)")?\s*\)/g, (_m, alt, url, title) =>
       stash(`<img src="${escapeHtml(safeUrl(url))}" alt="${escapeHtml(alt)}"${title ? ` title="${escapeHtml(title)}"` : ""}>`));
-    text = text.replace(/\[([^\]]+)\]\(\s*([^)\s]+)(?:\s+"([^"]*)")?\s*\)/g, (_m, label, url, title) =>
-      stash(`<a href="${escapeHtml(safeUrl(url))}"${title ? ` title="${escapeHtml(title)}"` : ""} target="_blank" rel="noreferrer noopener">${renderInline(label, depth + 1)}</a>`));
+    text = text.replace(/\[([^\]]+)\]\(\s*([^)\s]+)(?:\s+"([^"]*)")?\s*\)/g, (_m, label, url, title) => {
+      const href = safeUrl(url);
+      const trigger = String(href).toLowerCase().startsWith(TRIGGER_SCHEME) ? ' class="trigger-link"' : "";
+      return stash(`<a href="${escapeHtml(href)}"${trigger}${title ? ` title="${escapeHtml(title)}"` : ""} target="_blank" rel="noreferrer noopener">${renderInline(label, depth + 1)}</a>`);
+    });
 
     // 3. Autolinks <https://...>
     text = text.replace(/<((?:https?|mailto|file):[^>\s]+)>/g, (_m, url) =>
@@ -639,6 +663,76 @@
   //   style   primary | secondary | danger   (first button defaults to primary)
   const BTN_STYLES = new Set(["primary", "secondary", "danger"]);
 
+  // ── Subworker triggers ──────────────────────────────────────────────────
+  // `elia-subworker-trigger:<agent>?prompt=…&url=…` — the click is handled by
+  // the main process, which calls EliaTopBar (Devin/opencode routing) then the
+  // Bun bridge as fallback. Kept in sync with the parser in main.js.
+
+  function normalizeTrigger(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const agent = String(raw.agent || "").trim();
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(agent)) return null;
+    let prompt = String(raw.prompt == null ? "" : raw.prompt);
+    if (prompt.length > 16000) prompt = prompt.slice(0, 16000);
+    let url = String(raw.url || "").trim();
+    if (url && !/^https?:\/\//i.test(url)) url = "";
+    return { agent, prompt, url };
+  }
+
+  function parseTriggerHref(href) {
+    const text = String(href || "").trim();
+    if (!text.toLowerCase().startsWith(TRIGGER_SCHEME)) return null;
+    let rest = text.slice(TRIGGER_SCHEME.length);
+    if (rest.startsWith("//")) rest = rest.slice(2);
+    const queryAt = rest.indexOf("?");
+    const pathAgent = queryAt === -1 ? rest : rest.slice(0, queryAt);
+    const query = queryAt === -1 ? "" : rest.slice(queryAt + 1);
+    let params;
+    try { params = new URLSearchParams(query); } catch (_) { return null; }
+    let agent = (params.get("agent") || pathAgent || "").trim();
+    try { agent = decodeURIComponent(agent); } catch (_) { /* keep raw */ }
+    return normalizeTrigger({
+      agent,
+      prompt: params.get("prompt") || "",
+      url: params.get("url") || params.get("open") || "",
+    });
+  }
+
+  async function runTrigger(element, payload) {
+    const trigger = normalizeTrigger(payload);
+    if (!trigger) {
+      element.classList.add("failed");
+      return;
+    }
+    if (element.dataset.triggering === "1") return;
+    element.dataset.triggering = "1";
+    const label = element.textContent;
+    element.classList.add("triggering");
+
+    let result;
+    try {
+      result = await window.popup.subworkerTrigger(trigger);
+    } catch (err) {
+      result = { ok: false, error: String(err) };
+    }
+
+    element.classList.remove("triggering");
+    delete element.dataset.triggering;
+
+    if (result && result.ok) {
+      element.classList.add("triggered");
+      element.textContent = "\u2713 " + (result.routed || result.agent || trigger.agent);
+    } else {
+      element.classList.add("failed");
+      const reason = result && result.error ? String(result.error) : "trigger failed";
+      element.textContent = "\u2717 " + reason.slice(0, 42);
+      setTimeout(() => {
+        element.classList.remove("failed");
+        element.textContent = label;
+      }, 2600);
+    }
+  }
+
   function parseButtonLine(raw) {
     const parts = String(raw == null ? "" : raw).split("|").map((s) => s.trim());
     if (!parts.length || !parts[0]) return null;
@@ -647,7 +741,8 @@
     let style = (parts[2] || "").toLowerCase();
     if (!BTN_STYLES.has(style)) style = "";
     let action = "dismiss", value = "";
-    if (/^https?:\/\//i.test(target)) { action = "open"; value = target; }
+    if (target.toLowerCase().startsWith(TRIGGER_SCHEME)) { action = "trigger"; value = target; }
+    else if (/^https?:\/\//i.test(target)) { action = "open"; value = target; }
     else if (/^copy:/i.test(target)) { action = "copy"; value = target.slice(5).trim(); }
     else if (target && target !== "dismiss") { action = "copy"; value = target; }
     return { label, action, value, style };
@@ -655,8 +750,14 @@
 
   function renderButton(btn, index) {
     const style = btn.style || (index === 0 ? "primary" : "secondary");
-    const cls = style === "secondary" ? "btn" : "btn " + style;
-    const act = escapeHtml(JSON.stringify({ action: btn.action, value: btn.value }));
+    const classes = [style === "secondary" ? "btn" : "btn " + style];
+    if (btn.action === "trigger") classes.push("trigger-btn");
+    const cls = classes.join(" ");
+    const act = escapeHtml(JSON.stringify({
+      action: btn.action,
+      value: btn.value,
+      trigger: btn.trigger || null,
+    }));
     return `<button class="${cls}" type="button" data-act="${act}">${escapeHtml(btn.label)}</button>`;
   }
 
@@ -793,7 +894,7 @@
 
   function safeHref(url) {
     const s = String(url || "").trim();
-    return /^(?:https?:|mailto:)/i.test(s) ? s : "";
+    return /^(?:https?:|mailto:|elia-subworker-trigger:)/i.test(s) ? s : "";
   }
 
   function safeImgSrc(url) {
@@ -863,6 +964,13 @@
       if (tag === "time" && lname === "datetime") { el.setAttribute("datetime", value); continue; }
       if (!HTML_ATTRS.has(name) && !HTML_ATTRS.has(lname)) continue;
       el.setAttribute(lname, value);
+    }
+
+    // Tag the trigger controls after every attribute has been rebuilt, so a
+    // source `class` cannot overwrite the marker the logo hangs off.
+    if (tag === "a") {
+      const href = el.getAttribute("href") || "";
+      if (href.toLowerCase().startsWith(TRIGGER_SCHEME)) el.classList.add("trigger-link");
     }
 
     for (const child of node.childNodes) {
@@ -1052,13 +1160,31 @@
       });
     }
 
-    // Button actions: open in the default browser, copy to clipboard, or dismiss.
+    // Subworker trigger links: a Markdown/HTML anchor with the custom scheme
+    // must trigger the agent instead of opening a browser tab.
+    card.addEventListener("click", (e) => {
+      const link = e.target.closest('a[href^="elia-subworker-trigger:" i]');
+      if (!link) return;
+      e.preventDefault();
+      runTrigger(link, parseTriggerHref(link.getAttribute("href")));
+    });
+
+    // Button actions: open in the default browser, copy to clipboard, trigger
+    // a subworker, or dismiss.
     card.addEventListener("click", (e) => {
       const btn = e.target.closest(".btn");
       if (!btn) return;
+      // An <a class="btn"> is an HTML-mode link, never a data-act button:
+      // the trigger handler above owns the custom scheme, and the browser
+      // owns every other href. Let it through instead of dismissing the card.
+      if (btn.tagName === "A") return;
       let act = {};
       try { act = JSON.parse(btn.dataset.act || "{}"); } catch (_) {}
       if (!act.action || act.action === "dismiss") return window.popup.sendHeight(-1);
+      if (act.action === "trigger") {
+        runTrigger(btn, act.trigger || parseTriggerHref(act.value));
+        return;
+      }
       window.popup.buttonAction(act);
       if (act.action === "copy") {
         const label = btn.textContent;
