@@ -168,6 +168,46 @@
     font-size: 9px; letter-spacing: 0.4px; color: rgba(255,69,58,0.8);
   }
 
+  /* ── HTML mode ───────────────────────────────────────────────────────────── */
+  .html-doc { font-size: 12.5px; line-height: 1.55; }
+  .html-doc > :first-child { margin-top: 0; }
+  .html-doc > :last-child { margin-bottom: 0; }
+  .html-doc p { margin: 6px 0; }
+  .html-doc h1, .html-doc h2, .html-doc h3, .html-doc h4, .html-doc h5 { margin: 11px 0 6px; }
+  .html-doc h1 { font-size: 17px; }
+  .html-doc h2 { font-size: 15px; }
+  .html-doc h3 { font-size: 13px; }
+  .html-doc .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .html-doc .between { justify-content: space-between; }
+  .html-doc .grid { display: grid; gap: 8px; }
+  .html-doc .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .html-doc .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .html-doc .card {
+    background: rgba(255,255,255,0.04); border: 1px solid var(--border);
+    border-radius: 9px; padding: 8px 10px;
+  }
+  .html-doc .kpi { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; color: #fff; line-height: 1.15; }
+  .html-doc .kpi-label { font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--text-dim); }
+  .html-doc .pill {
+    display: inline-flex; align-items: center; gap: 4px; font-size: 10px; font-weight: 650;
+    padding: 1px 7px; border-radius: 999px; background: rgba(255,255,255,0.1); white-space: nowrap;
+  }
+  .html-doc .pill.ok { background: rgba(48,209,88,0.18); color: #63e884; }
+  .html-doc .pill.warn { background: rgba(255,159,10,0.18); color: #ffbf5a; }
+  .html-doc .pill.bad { background: rgba(255,69,58,0.18); color: #ff8a7f; }
+  .html-doc .bar { height: 6px; border-radius: 999px; background: rgba(255,255,255,0.1); overflow: hidden; }
+  .html-doc .bar > i { display: block; height: 100%; border-radius: 999px; background: var(--info); }
+  .html-doc .bar.ok > i { background: var(--success); }
+  .html-doc .bar.warn > i { background: var(--warning); }
+  .html-doc .bar.bad > i { background: var(--error); }
+  .html-doc .muted { color: var(--text-dim); }
+  .html-doc .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+  .html-doc .right { text-align: right; }
+  .html-doc .center { text-align: center; }
+  .html-doc .small { font-size: 10.5px; }
+  .html-doc svg { display: block; max-width: 100%; height: auto; }
+  .html-doc a { color: var(--info); text-decoration: none; }
+
   /* tables */
   .md-table-wrap {
     margin: 9px 0; overflow-x: auto;
@@ -691,6 +731,162 @@
       .catch(() => blocks.forEach((p) => p.classList.remove("diagram-pending")));
   }
 
+  // ── HTML mode ─────────────────────────────────────────────────────────────
+  // The card can render a real HTML fragment instead of Markdown. It is never
+  // injected as-is: DOMParser builds an INERT document (no script runs, no
+  // image loads, no form posts), then a whitelist rebuilds the tree node by
+  // node. An unknown element is unwrapped — its text survives, its tag does
+  // not. Any attribute not named below is dropped.
+  const HTML_TAGS = new Set([
+    "div", "span", "p", "section", "article", "header", "footer", "aside", "main", "nav",
+    "h1", "h2", "h3", "h4", "h5", "h6", "hr", "br",
+    "ul", "ol", "li", "dl", "dt", "dd",
+    "table", "thead", "tbody", "tfoot", "tr", "th", "td", "caption", "colgroup", "col",
+    "strong", "b", "em", "i", "u", "s", "del", "ins", "mark", "small", "code", "pre",
+    "kbd", "sub", "sup", "blockquote", "figure", "figcaption", "details", "summary",
+    "a", "img", "abbr", "time",
+    "svg", "g", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon",
+    "text", "tspan",
+  ]);
+  // Dropped with their whole subtree: no point keeping their children.
+  const HTML_DROP = new Set([
+    "script", "style", "iframe", "frame", "frameset", "object", "embed", "applet",
+    "link", "meta", "base", "form", "input", "button", "textarea", "select", "option",
+    "optgroup", "video", "audio", "source", "track", "canvas", "map", "area",
+    "noscript", "template", "slot", "math", "foreignobject", "animate", "set",
+    "use", "image", "symbol", "pattern", "mask", "filter",
+  ]);
+  const HTML_ATTRS = new Set([
+    "class", "title", "style", "colspan", "rowspan", "align", "valign", "width", "height",
+    "viewBox", "d", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry",
+    "points", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin",
+    "stroke-dasharray", "transform", "opacity", "fill-opacity", "stroke-opacity",
+    "font-size", "font-weight", "text-anchor", "dominant-baseline", "offset",
+  ]);
+  const HTML_STYLE_PROPS = new Set([
+    "display", "flex", "flex-direction", "flex-wrap", "gap", "grid-template-columns",
+    "grid-column", "grid-row", "align-items", "align-self", "justify-content", "justify-self",
+    "width", "height", "min-width", "max-width", "min-height", "max-height",
+    "padding", "padding-top", "padding-right", "padding-bottom", "padding-left",
+    "margin", "margin-top", "margin-right", "margin-bottom", "margin-left",
+    "color", "background", "background-color", "border", "border-radius", "border-color",
+    "border-width", "border-style", "font-size", "font-weight", "font-family", "font-style",
+    "line-height", "letter-spacing", "text-align", "text-transform", "opacity", "overflow",
+    "white-space", "vertical-align", "box-shadow",
+  ]);
+  const SAFE_DATA_IMG = /^data:image\/(?:png|jpe?g|gif|webp);base64,[a-z0-9+/=\s]+$/i;
+  const SVG_NS = "http://www.w3.org/2000/svg";
+
+  function sanitizeStyle(value) {
+    const keep = [];
+    for (const decl of String(value || "").split(";")) {
+      const sep = decl.indexOf(":");
+      if (sep < 1) continue;
+      const prop = decl.slice(0, sep).trim().toLowerCase();
+      const val = decl.slice(sep + 1).trim();
+      if (!HTML_STYLE_PROPS.has(prop) || !val) continue;
+      if (/url\s*\(|expression\s*\(|javascript:|@import|behavior\s*:/i.test(val)) continue;
+      keep.push(prop + ":" + val);
+    }
+    return keep.join(";");
+  }
+
+  function safeHref(url) {
+    const s = String(url || "").trim();
+    return /^(?:https?:|mailto:)/i.test(s) ? s : "";
+  }
+
+  function safeImgSrc(url) {
+    const s = String(url || "").trim();
+    if (/^https?:\/\//i.test(s)) return s;
+    if (SAFE_DATA_IMG.test(s)) return s;
+    return "";
+  }
+
+  function rebuildNode(node, doc) {
+    if (node.nodeType === 3) return doc.createTextNode(node.nodeValue);
+    if (node.nodeType !== 1) return null;
+    const raw = node.tagName || "";
+    const tag = raw.toLowerCase();
+    if (HTML_DROP.has(tag)) return null;
+
+    if (!HTML_TAGS.has(tag)) {
+      // Unwrap: keep the children, drop the tag.
+      const frag = doc.createDocumentFragment();
+      for (const child of node.childNodes) {
+        const built = rebuildNode(child, doc);
+        if (built) frag.appendChild(built);
+      }
+      return frag;
+    }
+
+    // tagName is uppercase for HTML (DIV) and case-preserving for SVG (linearGradient),
+    // so the namespace — not the casing — decides how the node is rebuilt.
+    const isSvg = node.namespaceURI === SVG_NS;
+    const el = isSvg ? doc.createElementNS(SVG_NS, raw) : doc.createElement(tag);
+
+    for (const attr of node.attributes || []) {
+      const name = attr.name;
+      const lname = name.toLowerCase();
+      const value = attr.value;
+      if (isSvg) {
+        const canonical = name === "viewBox" || name === "viewbox" ? "viewBox" : lname;
+        if (!HTML_ATTRS.has(canonical) && !HTML_ATTRS.has(lname)) continue;
+        el.setAttribute(canonical, value);
+        continue;
+      }
+      if (lname === "style") {
+        const clean = sanitizeStyle(value);
+        if (clean) el.setAttribute("style", clean);
+        continue;
+      }
+      if (lname === "class") {
+        const cls = String(value).split(/\s+/).filter((c) => /^[a-z][a-z0-9-]{0,30}$/i.test(c)).join(" ");
+        if (cls) el.setAttribute("class", cls);
+        continue;
+      }
+      if (tag === "a" && lname === "href") {
+        const href = safeHref(value);
+        if (href) {
+          el.setAttribute("href", href);
+          el.setAttribute("target", "_blank");
+          el.setAttribute("rel", "noreferrer noopener");
+        }
+        continue;
+      }
+      if (tag === "img" && lname === "src") {
+        const src = safeImgSrc(value);
+        if (src) el.setAttribute("src", src);
+        continue;
+      }
+      if (tag === "img" && (lname === "alt")) { el.setAttribute("alt", value); continue; }
+      if (tag === "time" && lname === "datetime") { el.setAttribute("datetime", value); continue; }
+      if (!HTML_ATTRS.has(name) && !HTML_ATTRS.has(lname)) continue;
+      el.setAttribute(lname, value);
+    }
+
+    for (const child of node.childNodes) {
+      const built = rebuildNode(child, doc);
+      if (built) el.appendChild(built);
+    }
+    // An <img> whose src was rejected renders as a broken-image glyph — drop it.
+    if (tag === "img" && !el.getAttribute("src")) return null;
+    return el;
+  }
+
+  function renderHtmlDoc(src) {
+    const parsed = new DOMParser().parseFromString(String(src == null ? "" : src), "text/html");
+    // Build in the LIVE document: nodes created by a throwaway
+    // createHTMLDocument() lay out at height 0 once adopted by the card.
+    const frag = document.createDocumentFragment();
+    const source = parsed.body || parsed.documentElement;
+    for (const child of source.childNodes) {
+      const built = rebuildNode(child, document);
+      if (built) frag.appendChild(built);
+    }
+    return frag;
+  }
+
   function renderBlocks(lines) {
     let html = "", i = 0;
 
@@ -823,8 +1019,14 @@
     const body = document.getElementById("body");
     if (data.mode === "docs") {
       body.classList.add("md");
-      body.innerHTML = renderMarkdown(data.markdown || "");
-      enhanceDiagrams(body);
+      if (data.format === "html") {
+        body.classList.add("html-doc");
+        body.textContent = "";
+        body.appendChild(renderHtmlDoc(data.markdown || ""));
+      } else {
+        body.innerHTML = renderMarkdown(data.markdown || "");
+        enhanceDiagrams(body);
+      }
     } else {
       body.innerHTML = '<div class="notify-msg"></div>';
       body.firstChild.textContent = data.message || "";

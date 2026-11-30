@@ -8,11 +8,12 @@ It shows dark glassy popup cards on macOS and lets an AI agent target a specific
 
 - `show_popup` — quick notification popup
 - `show_docs` — larger Markdown popup
+- `show_html` — same card, sanitized HTML body (dashboards, KPI tiles, badges, SVG)
 - `dismiss_all_popups` — close all popups
 - `list_screens` — list connected displays
 - `get_focused_screen` — return the focused display
 
-`show_popup` and `show_docs` accept an optional `screen` argument: display id, index, label, `primary`, or `focused`.
+All card tools accept an optional `screen` argument: display id, index, label, `primary`, or `focused`.
 
 ## Markdown surface (`show_docs`)
 
@@ -32,7 +33,40 @@ The docs card renders more than a notification has any right to:
 - a ` ```buttons ` fence renders real action buttons, one per line: `Label | target | style`
   where `target` is an `https://` URL or `copy:value`
 
-Raw HTML is escaped, not rendered.
+Raw HTML is escaped in Markdown mode, not rendered.
+
+## HTML mode (`show_html`, or `show_docs` with `format:"html"`)
+
+Same 480 px card, but the body is a sanitized HTML fragment — the mode for KPI tiles,
+status badges, event lists, dossier boards and anything that has to be *seen* rather than
+read. A 480 px card holds a four-tile row, a dated list, coloured state pills and an alert
+row, legible at a glance with no scrolling.
+
+Sanitized, never injected as-is: `DOMParser` parses into an inert document, then a
+whitelist rebuilds the tree.
+
+- dropped with subtree: `script`, `style`, `iframe`, `object`, `embed`, `form`, `input`,
+  `button`, `textarea`, `select`, `video`, `canvas`, `link`, `meta`, `foreignObject`
+- unknown tags are unwrapped; `on*` handlers never survive
+- `id` and `data-*` are dropped; `class` survives
+- `href` only `http(s)`/`mailto`; `img` only `https:` or `data:image/(png|jpeg|gif|webp)`
+- `style` keeps a property whitelist and rejects `url()`, `@import`, `expression()`
+- SVG primitives (`path`, `rect`, `circle`, `polyline`, `text`…) are allowed, no scriptable
+  SVG element
+
+Utility classes shipped by the renderer: `.row` `.between` `.grid` `.grid-2` `.grid-3`
+`.card` `.kpi` `.kpi-label` `.pill` (`.ok` `.warn` `.bad`) `.bar>i` `.muted` `.mono`
+`.small` `.right` `.center`.
+
+```bash
+mcp-cli call macos-popup show_html '{"title":"RMA","html":"<div class=\"row between\"><span class=\"kpi\">16</span><span class=\"pill ok\">5 mails</span></div>"}'
+```
+
+## Card layout
+
+Cards fill the right edge top to bottom; a card that would cross the bottom of the work
+area opens a second column on its left. Two columns maximum, and closing a card re-packs
+the stack so the left column slides back into the freed place.
 
 
 ## Install

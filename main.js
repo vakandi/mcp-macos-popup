@@ -91,17 +91,34 @@ function removeFromStack(item) {
   }
 }
 
+// A tall docs card can eat the whole right edge. When the next card no longer
+// fits below it, it opens a second column to the left instead of landing half
+// off the bottom of the screen. Two columns max — a third would leave the
+// display, and the card would be invisible with `ok: true` anyway.
+const MAX_COLUMNS = 2;
+const COL_STRIDE = WIDTHS.docs + GAP;
+
 function repositionStack(displayId) {
   const stack = stacks.get(displayId);
   if (!stack) return;
   const display = screen.getAllDisplays().find((d) => d.id === displayId) || screen.getPrimaryDisplay();
   const area = display.workArea;
+  const bottom = area.y + area.height - MARGIN;
+  let col = 0;
   let y = area.y + MARGIN;
+  // Pack from scratch, oldest first: the right column fills top to bottom, the
+  // overflow opens a column on the left. When a card closes, everything is
+  // re-packed, so the left column slides back into the place the right one
+  // freed instead of leaving a hole.
   for (const item of stack) {
-    if (!item.win.isDestroyed()) {
-      const [w] = item.win.getSize();
-      item.win.setPosition(area.x + area.width - w - MARGIN, y);
+    if (item.win.isDestroyed()) continue;
+    const [w] = item.win.getSize();
+    if (y + item.height > bottom && col < MAX_COLUMNS - 1) {
+      col += 1;
+      y = area.y + MARGIN;
     }
+    item.col = col;
+    item.win.setPosition(area.x + area.width - w - MARGIN - col * COL_STRIDE, y);
     y += item.height + GAP;
   }
 }
@@ -205,14 +222,14 @@ function createPopup(data) {
     return { action: "deny" };
   });
 
-  const item = { win, height: 160, id, displayId };
+  const item = { win, height: 160, id, displayId, col: 0 };
   const stack = getStack(displayId);
   stack.push(item);
 
   win.on("closed", () => removeFromStack(item));
 
   win.webContents.on("did-finish-load", () => {
-    win.webContents.send("popup-data", { id, mode, level, duration, title: data.title || "", message: data.message || "", markdown: data.markdown || "", source: data.source || "", screen: displayId, buttons: sanitizeButtons(data.buttons) });
+    win.webContents.send("popup-data", { id, mode, level, duration, title: data.title || "", message: data.message || "", markdown: data.markdown || "", format: data.format === "html" ? "html" : "markdown", source: data.source || "", screen: displayId, buttons: sanitizeButtons(data.buttons) });
   });
 
   const onHeight = (_e, h) => {
@@ -222,8 +239,6 @@ function createPopup(data) {
     const height = Math.min(Math.max(Math.round(h), 90), maxH);
     item.height = height;
     win.setContentSize(width, height);
-    const y = area.y + MARGIN + stack.slice(0, stack.indexOf(item)).reduce((s, i) => s + i.height + GAP, 0);
-    win.setPosition(area.x + area.width - width - MARGIN, y);
     win.showInactive();
     repositionStack(displayId);
     setTimeout(() => {

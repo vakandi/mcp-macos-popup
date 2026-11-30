@@ -69,6 +69,31 @@ def _buttons(args: dict) -> list | None:
     raw = args.get("buttons")
     return raw if isinstance(raw, list) and raw else None
 
+
+# A card is a glance, not a data dump. 400k chars is already ~10x a full screen;
+# beyond that the payload is a mistake (or a file pasted by accident).
+MAX_DOC_CHARS = 400_000
+
+
+def _doc_payload(args: dict[str, Any]) -> tuple[str, str, str | None]:
+    """Resolve the document format and body. Markdown is the default; HTML is opt-in.
+
+    Returns (format, body, error). `format` wins over the presence of `html`:
+    an explicit `markdown` stays markdown even if `html` is set.
+    """
+    raw_fmt = args.get("format")
+    if raw_fmt is None or str(raw_fmt).strip() == "":
+        fmt = "html" if args.get("html") else "markdown"
+    else:
+        fmt = str(raw_fmt).strip().lower()
+    if fmt not in ("markdown", "html"):
+        return "markdown", "", f"Error: format must be 'markdown' or 'html' (got {fmt!r})"
+    body = args.get("html") if fmt == "html" and args.get("html") is not None else args.get("markdown")
+    body = str(body or "")
+    if len(body) > MAX_DOC_CHARS:
+        return fmt, "", f"Error: document too large ({len(body)} chars, max {MAX_DOC_CHARS})"
+    return fmt, body, None
+
 # ─── MCP Protocol Helpers ───────────────────────────────────────────────────
 
 
@@ -171,29 +196,42 @@ def handle_show_popup(args: dict[str, Any]) -> dict:
 
 def handle_show_docs(args: dict[str, Any]) -> dict:
     title = str(args.get("title", "")).strip()
-    markdown = str(args.get("markdown", ""))
+    fmt, body, fmt_error = _doc_payload(args)
+    if fmt_error:
+        return {"content": [{"type": "text", "text": fmt_error}], "isError": True}
     level = args.get("level", "info")
     duration = args.get("duration", 30)
     source = str(args.get("source", "Elia"))
     screen = args.get("screen")
 
-    if not title and not markdown:
-        return {"content": [{"type": "text", "text": "Error: title or markdown required"}], "isError": True}
+    if not title and not body:
+        return {"content": [{"type": "text", "text": "Error: title or content required"}], "isError": True}
     if level not in LEVELS:
         level = "info"
 
     result = _deliver("/popup", {
         "mode": "docs",
+        "format": fmt,
         "title": title or "Documentation",
-        "markdown": markdown,
+        "markdown": body,
         "level": level,
         "duration": duration,
         "source": source,
         "screen": screen,
         "buttons": _buttons(args),
     })
-    text = "Docs popup displayed on screen." if result.get("ok") else f"Failed: {result.get('error')}"
+    kind = "HTML" if fmt == "html" else "Docs"
+    text = f"{kind} popup displayed on screen." if result.get("ok") else f"Failed: {result.get('error')}"
     return {"content": [{"type": "text", "text": text}], "isError": not result.get("ok", False)}
+
+
+def handle_show_html(args: dict[str, Any]) -> dict:
+    """show_html is show_docs with format=html — same card, same buttons."""
+    forwarded = dict(args)
+    forwarded["format"] = "html"
+    if "html" not in forwarded and "markdown" in forwarded:
+        forwarded["html"] = forwarded["markdown"]
+    return handle_show_docs(forwarded)
 
 
 def handle_dismiss_all(args: dict[str, Any]) -> dict:
@@ -274,10 +312,15 @@ TOOLS: dict[str, dict] = {
     "show_docs": {
         "name": "show_docs",
         "description": (
-            "Show a larger documentation-style popup on Wael's macOS screen that renders "
-            "MARKDOWN (headings, lists, code blocks, links, quotes). Use it to surface rich "
-            "information: a summary report, API results, a changelog, key findings. Stays "
-            "longer on screen than show_popup.\n"
+            "Show a larger documentation-style popup on Wael's macOS screen. Renders "
+            "MARKDOWN by default (headings, lists, tables, nested quotes, code, mermaid "
+            "diagrams, buttons). Use it to surface rich information: a summary report, API "
+            "results, a changelog, key findings. Stays longer on screen than show_popup.\n"
+            "FORMAT: markdown is the default and covers 95% of cards. Pass "
+            "format=\"html\" ONLY when the card must lay something out visually — KPI tiles, "
+            "multi-column dashboards, inline SVG charts, progress bars, comparison grids. "
+            "HTML is sanitized: only a whitelist of tags and CSS properties survives, no "
+            "script, no iframe, no form, no external stylesheet, no url() in styles.\n"
             "BUTTONS: a fenced block tagged `buttons` renders real action buttons in place, "
             "one per line, e.g. ```buttons\\nOpen the thread | https://example.com\\nCopy SN | "
             "copy:SN123\\nClose\\n```. The same buttons can also be passed through the "
@@ -288,7 +331,13 @@ TOOLS: dict[str, dict] = {
             "type": "object",
             "properties": {
                 "title": {"type": "string", "description": "Title of the docs card"},
-                "markdown": {"type": "string", "description": "Markdown content to render"},
+                "markdown": {"type": "string", "description": "Content to render — Markdown by default, an HTML fragment when format='html'"},
+                "format": {
+                    "type": "string",
+                    "enum": ["markdown", "html"],
+                    "description": "Rendering mode. Default 'markdown'. 'html' is sanitized and meant for layouts, KPI tiles, SVG charts and dashboards.",
+                },
+                "html": {"type": "string", "description": "Alternative to `markdown` when format='html' (equivalent, clearer at call site)"},
                 "level": {
                     "type": "string",
                     "enum": list(LEVELS),
@@ -299,9 +348,47 @@ TOOLS: dict[str, dict] = {
                 "screen": {"type": ["string", "number", "null"], "description": "Display id, index, label, 'primary', or 'focused'. Omit for primary."},
                 "buttons": BUTTONS_SCHEMA,
             },
-            "required": ["title", "markdown"],
+            "required": ["title"],
         },
         "handler": handle_show_docs,
+    },
+    "show_html": {
+        "name": "show_html",
+        "description": (
+            "Show the docs card in HTML mode — the explicit 'I need a real layout' tool. "
+            "Same card as show_docs, same `buttons`, but the body is an HTML fragment "
+            "instead of Markdown. Reach for it when Markdown cannot express the shape: KPI "
+            "tiles in a grid, a sprint board, a comparison matrix, inline SVG sparkline or "
+            "donut, progress bars, a mini dashboard with five boxes. For prose, a table, a "
+            "diff or a mermaid diagram, keep show_docs in markdown — it is shorter and it "
+            "renders better at 430px.\n"
+            "SANITIZED, always: whitelist of tags (div/span/p/h1-h6/table/ul/ol/li/section/"
+            "strong/em/code/pre/blockquote/details/svg primitives/a/img https), whitelist "
+            "of CSS properties (no position, no url(), no @import), no script, no iframe, "
+            "no form, no event handler, no data-* attribute. A dropped tag is unwrapped, "
+            "its text survives.\n"
+            "Utility classes provided by the card: .row .between .grid .grid-2 .grid-3 "
+            ".card .kpi .kpi-label .pill .pill.ok|.warn|.bad .bar>.bar i .muted .mono "
+            ".right .center .small. Inline style is allowed for the rest."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "Title of the card"},
+                "html": {"type": "string", "description": "Sanitized HTML fragment (no <html>/<body> needed)"},
+                "level": {
+                    "type": "string",
+                    "enum": list(LEVELS),
+                    "description": "Accent color: info/success/warning/error",
+                },
+                "duration": {"type": "number", "description": "Seconds before auto-dismiss (default 30, max 300)"},
+                "source": {"type": "string", "description": "Origin chip label"},
+                "screen": {"type": ["string", "number", "null"], "description": "Display id, index, label, 'primary', or 'focused'. Omit for primary."},
+                "buttons": BUTTONS_SCHEMA,
+            },
+            "required": ["title", "html"],
+        },
+        "handler": handle_show_html,
     },
     "list_screens": {
         "name": "list_screens",
