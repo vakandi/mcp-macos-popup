@@ -117,3 +117,18 @@ mcp-cli call macos-popup show_popup '{"title":"Elia","message":"hello","screen":
 npm install
 npm run daemon
 ```
+
+## Bundled skill
+
+`skill/macos-popup/` is the agent-facing skill that ships with this package: when to fire a
+card, how to choose Markdown vs HTML, the 480 px layout budget, the utility classes, and
+four copy-paste recipes. `skill/macos-popup/references/html-cookbook.md` is the HTML
+cookbook; `references/markdown-cookbook.md` covers the Markdown cards.
+
+```bash
+cp -R skill/macos-popup ~/.config/opencode/skills/macos-popup
+```
+
+`scripts/notify.py` takes the text as a file or on stdin, so apostrophes and newlines never
+reach a shell, and it falls back to the daemon's HTTP endpoint when `mcp-cli` is absent —
+which makes it usable from cron and from subworker shells.

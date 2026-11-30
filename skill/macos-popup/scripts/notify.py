@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""notify.py — send a macOS popup through the macos-popup MCP.
+
+Why this exists: `mcp-cli` takes the tool arguments as one shell string of JSON, so
+an apostrophe, a newline or a backtick in the message silently breaks the call.
+Here the payload is built in Python and never passes through a shell, so any text
+works. Falls back to the daemon's HTTP endpoint when mcp-cli is not on PATH, which
+makes the same call usable from cron and from subworker shells.
+
+Usage:
+  notify.py notify  --title T [--message M | --message-file F | --message-stdin]
+                    [--level info|success|warning|error] [--duration SECS]
+                    [--source LABEL] [--screen SPEC]
+  notify.py docs    --title T [--markdown M | --markdown-file F | --markdown-stdin]
+                    [--level ...] [--duration SECS] [--source LABEL] [--screen SPEC]
+  notify.py docs    --title T (--html H | --html-file F | --html-stdin)
+                    # same card, sanitized HTML instead of Markdown
+  notify.py screens
+  notify.py focused
+  notify.py dismiss
+  notify.py health
+
+Exit code 0 only when the daemon accepted the popup.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+PORT = int(os.environ.get("POPUP_PORT", "5789"))
+BASE = f"http://127.0.0.1:{PORT}"
+LEVELS = ("info", "success", "warning", "error")
+TOOL_NOTE_PREFIX = "[macos-popup]"
+
+
+def log(msg: str) -> None:
+    print(msg, file=sys.stdout, flush=True)
+
+
+def die(msg: str) -> "NoReturn":  # type: ignore[name-defined]
+    print(f"error: {msg}", file=sys.stderr, flush=True)
+    raise SystemExit(2)
+
+
+def read_text(path: str | None, inline: str | None, from_stdin: bool, what: str) -> str:
+    """Exactly one source of the text, in that order of precedence."""
+    if from_stdin:
+        return sys.stdin.read()
+    if path:
+        p = Path(path).expanduser()
+        if not p.is_file():
+            die(f"--{what}-file not found: {p}")
+        return p.read_text(encoding="utf-8")
+    return inline or ""
+
+
+def find_mcp_cli() -> str | None:
+    found = shutil.which("mcp-cli")
+    if found:
+        return found
+    for candidate in (Path.home() / ".local/bin/mcp-cli", Path("/usr/local/bin/mcp-cli")):
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
+def http_json(method: str, path: str, payload: dict | None = None, timeout: float = 25.0) -> dict:
+    req = urllib.request.Request(
+        BASE + path,
+        data=json.dumps(payload).encode() if payload is not None else None,
+        headers={"Content-Type": "application/json"},
+        method=method,
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode() or "{}")
+
+
+def call_tool(tool: str, args: dict) -> tuple[bool, str]:
+    """Call through mcp-cli; on missing binary or transport failure, hit the daemon."""
+    forced_http = os.environ.get("POPUP_FORCE_HTTP") == "1"
+    cli = None if forced_http else find_mcp_cli()
+    if cli:
+        try:
+            proc = subprocess.run(
+                [cli, "call", "macos-popup", tool, json.dumps(args, ensure_ascii=False)],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            # multi-line results (list_screens) must keep every line, only the
+            # server's own banner is noise.
+            lines = [
+                ln.rstrip()
+                for ln in (proc.stdout + "\n" + proc.stderr).splitlines()
+                if ln.strip() and not ln.strip().startswith(TOOL_NOTE_PREFIX)
+            ]
+            text = "\n".join(lines)
+            failed = any(ln.strip().startswith("Failed") for ln in lines)
+            if proc.returncode == 0 and text and not failed:
+                return True, text
+            if not text:
+                text = f"mcp-cli exited {proc.returncode} with no output"
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            text = f"mcp-cli failed: {exc}"
+    else:
+        text = "forced HTTP mode" if forced_http else "mcp-cli not found"
+
+    # Fallback: talk to the daemon directly.
+    try:
+        if tool == "show_popup":
+            out = http_json("POST", "/popup", {"mode": "notify", **args})
+        elif tool == "show_docs":
+            out = http_json("POST", "/popup", {"mode": "docs", **args})
+        elif tool == "dismiss_all_popups":
+            out = http_json("POST", "/dismiss_all", {})
+        elif tool == "list_screens":
+            out = http_json("GET", "/screens")
+        elif tool == "get_focused_screen":
+            out = http_json("GET", "/focused_screen")
+        else:
+            return False, f"unknown tool {tool}"
+    except (urllib.error.URLError, OSError) as exc:
+        return False, f"{text}; daemon unreachable on {BASE}: {exc}"
+
+    if out.get("ok"):
+        return True, "Popup displayed on screen." if tool.startswith("show_") else json.dumps(out, ensure_ascii=False)
+    return False, f"{text}; daemon said: {out.get('error')}"
+
+
+def payload(args: argparse.Namespace, mode: str) -> dict:
+    level = (args.level or "info").lower()
+    if level not in LEVELS:
+        die(f"--level must be one of {', '.join(LEVELS)} (got {args.level!r})")
+
+    data: dict = {"level": level, "source": args.source}
+    if args.duration is not None:
+        if not 3 <= args.duration <= 300:
+            die("--duration must be between 3 and 300 seconds (the daemon clamps it anyway)")
+        data["duration"] = args.duration
+    if args.screen:
+        data["screen"] = args.screen
+
+    title = (args.title or "").strip()
+    if not title:
+        die("--title is required: it is the bold line Wael reads first")
+    data["title"] = title
+
+    if mode == "notify":
+        message = read_text(args.message_file, args.message, args.message_stdin, "message").strip()
+        if not message and not title:
+            die("nothing to show")
+        data["message"] = message
+    else:
+        as_html = bool(args.html_file or args.html_stdin or (args.html or "").strip())
+        if as_html:
+            body = read_text(args.html_file, args.html, args.html_stdin, "html")
+            data["format"] = "html"
+        else:
+            body = read_text(args.markdown_file, args.markdown, args.markdown_stdin, "markdown")
+        if not body.strip():
+            die("nothing to show: pass --markdown/--markdown-file or --html/--html-file")
+        data["markdown"] = body
+    return data
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Send a macOS popup via the macos-popup MCP.")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    for name in ("notify", "docs"):
+        p = sub.add_parser(name)
+        p.add_argument("--title", required=True)
+        p.add_argument("--level", default="info", choices=list(LEVELS))
+        p.add_argument("--duration", type=int)
+        p.add_argument("--source", default="Elia")
+        p.add_argument("--screen")
+        if name == "notify":
+            p.add_argument("--message", default="")
+            p.add_argument("--message-file")
+            p.add_argument("--message-stdin", action="store_true")
+        else:
+            p.add_argument("--markdown", default="")
+            p.add_argument("--markdown-file")
+            p.add_argument("--markdown-stdin", action="store_true")
+            p.add_argument("--html", default="", help="HTML fragment, rendered sanitized")
+            p.add_argument("--html-file")
+            p.add_argument("--html-stdin", action="store_true")
+
+    for name in ("screens", "focused", "dismiss", "health"):
+        sub.add_parser(name)
+
+    args = parser.parse_args()
+
+    if args.cmd == "notify":
+        ok, text = call_tool("show_popup", payload(args, "notify"))
+    elif args.cmd == "docs":
+        ok, text = call_tool("show_docs", payload(args, "docs"))
+    elif args.cmd == "screens":
+        ok, text = call_tool("list_screens", {})
+    elif args.cmd == "focused":
+        ok, text = call_tool("get_focused_screen", {})
+    elif args.cmd == "dismiss":
+        ok, text = call_tool("dismiss_all_popups", {})
+    else:  # health
+        try:
+            text = json.dumps(http_json("GET", "/health", timeout=3.0), ensure_ascii=False)
+            ok = True
+        except (urllib.error.URLError, OSError) as exc:
+            ok, text = False, f"daemon down on {BASE}: {exc}"
+
+    log(text)
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
