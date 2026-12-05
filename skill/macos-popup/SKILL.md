@@ -1,7 +1,7 @@
 ---
 name: macos-popup
 description: >-
-  Show a native macOS popup on Wael's screen through the macos-popup MCP — a short notification card (show_popup), a Markdown report (show_docs), or a sanitized HTML dashboard (show_html) for KPI tiles, badges, event lists and dossier boards — and manage what is on screen (list_screens, get_focused_screen, dismiss_all_popups). Use this whenever a task finishes, a long build or deploy lands, a job needs to surface a result, an error needs eyes now, a report should be readable without hunting the chat, or a popup must be aimed at a specific monitor. Trigger on "notify me", "popup", "affiche un popup", "mets un popup", "préviens-moi quand c'est fini", "montre-moi le rapport à l'écran", "affiche ça", "ping me when done", or any moment the result matters more on his display than in the transcript — even when he never names the skill or the MCP. Cards can carry `elia-subworker-trigger:` links and buttons that send a prompt to a named subworker on click (Devin or opencode, following the agent config), so Wael confirms the next action without typing in the chat. Also use it when it is loaded alongside another skill with no explicit request: that is the signal to keep the user informed on screen as that run progresses.
+  Show a native macOS popup on Wael's screen through the macos-popup MCP — a short notification card (show_popup), a Markdown report (show_docs), or a sanitized HTML dashboard (show_html) for KPI tiles, badges, event lists and status boards — and manage what is on screen (list_screens, get_focused_screen, dismiss_all_popups). Use this whenever a task finishes, a long build or deploy lands, a job needs to surface a result, an error needs eyes now, a report should be readable without hunting the chat, or a popup must be aimed at a specific monitor. Trigger on "notify me", "popup", "affiche un popup", "mets un popup", "préviens-moi quand c'est fini", "montre-moi le rapport à l'écran", "affiche ça", "ping me when done", or any moment the result matters more on his display than in the transcript — even when he never names the skill or the MCP. Cards can carry `elia-subworker-trigger:` links and buttons that send a prompt to a named subworker on click (Devin or opencode, following the agent config), so Wael confirms the next action without typing in the chat. A card can also carry an `answer_file`: the clicked button (or dismissal/timeout) is written as JSON, and `wait_seconds` or the `get_answer` tool returns that click to the agent — the pattern for asking a question, offering choices, or requesting permission. Also use it when it is loaded alongside another skill with no explicit request: that is the signal to keep the user informed on screen as that run progresses.
 compatibility: mcp-cli with the macos-popup server registered (already set up at /Users/vakandi/.config/mcp/mcp_servers.json); python3 for the helper script; no network, no credentials.
 ---
 
@@ -21,17 +21,18 @@ screen-share, a recording. So a popup carries **no secret, ever**:
 
 - no token, API key, password, cookie, connection string, `.env` line
 - no client PII, no ID number, no address, no card digits
-- no private dossier detail that is not already safe in a chat
+- no private detail that is not already safe in a chat
 
 If the useful message contains one of those, cut it out and use a reference instead
 ("key minted — see `checker/hits.json`"). A popup that leaks is worse than no popup.
 
-## The six calls
+## The seven calls
 
 ```bash
-mcp-cli call macos-popup show_popup '{"title":"Deploy","message":"elia.run live on app-v0.9.4","level":"success","source":"Gilfoyle","duration":8}'
+mcp-cli call macos-popup show_popup '{"title":"Deploy","message":"elia.run live on app-v0.9.4","level":"success","source":"Deploy","duration":8}'
 mcp-cli call macos-popup show_docs  '{"title":"Health report","markdown":"## 3 containers\n- api **up**\n- db **up**","level":"info","source":"Ops","duration":45}'
-mcp-cli call macos-popup show_html  '{"title":"RMA · 30 nov","html":"<div class=\"row between\"><span class=\"kpi\">16</span><span class=\"pill ok\">5 mails</span></div>","level":"info","source":"RMA","duration":60}'
+mcp-cli call macos-popup show_html  '{"title":"Build · 30 nov","html":"<div class=\"row between\"><span class=\"kpi\">16</span><span class=\"pill ok\">5 passed</span></div>","level":"info","source":"CI","duration":60}'
+mcp-cli call macos-popup get_answer '{"answer_file":"/tmp/popup-answer.json","wait_seconds":0}'
 mcp-cli call macos-popup list_screens '{}'
 mcp-cli call macos-popup get_focused_screen '{}'
 mcp-cli call macos-popup dismiss_all_popups '{}'
@@ -44,7 +45,7 @@ banner (`[macos-popup] daemon endpoint: …`); the real answer is what follows i
 ## Choose the right card
 
 `show_popup` — dark glassy card, 380 px, top-right, stacks downward, auto-dismiss.
-One fact, one decision, one status. Title short and concrete ("Deploy", "RMA blocked"),
+One fact, one decision, one status. Title short and concrete ("Deploy", "Build blocked"),
 message one sentence in plain text. If you need a bullet list or a code block, you
 picked the wrong tool.
 
@@ -55,7 +56,7 @@ because it is meant to be *read*, not glimpsed. It carries a close button; a
 
 `show_html` — the same 480 px card, but the body is a sanitized HTML fragment instead of
 Markdown. This is the default for anything that has to be *seen* rather than *read*:
-counters, statuses, badges, a "what happened today" list, a dossier board. Markdown cannot
+counters, statuses, badges, a "what happened today" list, a status board. Markdown cannot
 draw four tiles in a row; HTML can. See **HTML mode** below for the layout budget and the
 utility classes.
 
@@ -69,7 +70,7 @@ single ellipsised line — keep it under ~40 characters or the end disappears.
 
 **Every time the popup exists so that Wael does something, and that something can be
 expressed as a URL, the card MUST carry a button with that URL.** Not a bare link buried in
-a paragraph, not an instruction he has to translate into a click ("open the Avatel thread")
+a paragraph, not an instruction he has to translate into a click ("open the pull request")
 — the button *is* the action, one click, in his real default browser where the sessions are
 already logged in.
 
@@ -78,10 +79,10 @@ Yes → button, always. Open an order thread, a dashboard, a PR, a repo, a repor
 page, a local page served over http — all of them become buttons.
 
 ```json
-{"title":"Avatel — nouveau message","markdown":"…","buttons":[
-  {"label":"Ouvrir le fil","url":"https://verkaufen.avatel.de/index.php?route=account/order/info&order_id=137403","style":"primary"},
-  {"label":"Copier le n°","copy":"137403"},
-  {"label":"Fermer"}
+{"title":"Build #412 — failed","markdown":"…","buttons":[
+  {"label":"Open the log","url":"https://github.com/org/repo/actions/runs/412","style":"primary"},
+  {"label":"Copy the SHA","copy":"682082f"},
+  {"label":"Close"}
 ]}
 ```
 
@@ -89,9 +90,9 @@ Or inline in the Markdown, one button per line inside a `buttons` fence:
 
 ````
 ```buttons
-Ouvrir le fil | https://verkaufen.avatel.de/index.php?route=account/order/info&order_id=137403 | primary
-Copier le n° | copy:137403
-Fermer
+Open the log | https://github.com/org/repo/actions/runs/412 | primary
+Copy the SHA | copy:682082f
+Close
 ```
 ````
 
@@ -101,9 +102,10 @@ below), or empty/`dismiss` (closes the card). `style` is `primary` (the default 
 first button), `secondary` or `danger`. Max 4 buttons, label ≤ 60 chars; any other scheme
 is dropped by both the server and the daemon.
 
-A normal button never replies to the agent: it opens a page or copies text. A **trigger**
-button is the exception — it *is* the confirmation, and it sends a prompt to a named
-subworker. That is how Wael says `go` with one click instead of typing it in the chat.
+By default a button sends nothing back to the agent: it opens a page or copies text. Add an
+`answer_file` (see **Answers** below) to record the click as JSON instead. A **trigger**
+button is the other exception — it *is* the confirmation, and it sends a prompt to a named
+agent. That is how Wael says `go` with one click instead of typing it in the chat.
 
 ## Trigger an agent from the card — `elia-subworker-trigger:`
 
@@ -119,35 +121,35 @@ Grammar:
 elia-subworker-trigger:<agent>?prompt=<percent-encoded>&url=<optional http(s)>
 ```
 
-- `<agent>` — a subworker name (`gilfoyle`, `refund-ops`, `deploymates-watch`, …), checked
-  against `^[a-z0-9][a-z0-9_-]{0,63}$`.
+- `<agent>` — the name of a registered local agent (`release-manager`, `build-fixer`, …),
+  checked against `^[a-z0-9][a-z0-9_-]{0,63}$`.
 - `prompt` — sent verbatim to the agent. Percent-encode it. Spaces can stay as `%20`;
   `+` must be `%2B` (it decodes to a space), and `)` must be `%29` inside a Markdown link.
   Max 16 000 chars.
 - `url` — optional `http(s)` URL opened in the default browser **after** the trigger is
-  accepted. Use it when the confirmation should also land him on the dossier.
+  accepted. Use it when the confirmation should also land him on the result.
 - `agent` can also be given as a query parameter: `elia-subworker-trigger:?agent=…&prompt=…`.
 
 Three ways to write it:
 
 ```markdown
-[Confirmer l'envoi](elia-subworker-trigger:refund-ops?prompt=Confirme%20l%27envoi%20du%20dossier%20Xiaomi%20%238R50)
+[Confirm the deploy](elia-subworker-trigger:release-manager?prompt=Confirm%20the%20deploy%20of%20v1.4.2)
 ```
 
 ```html
-<a href="elia-subworker-trigger:gilfoyle?prompt=Regarde%20le%20build%20qui%20casse">Lancer Gilfoyle</a>
+<a href="elia-subworker-trigger:build-fixer?prompt=Inspect%20the%20failing%20build">Run the fixer</a>
 ```
 
 ```buttons
-Confirmer | elia-subworker-trigger:refund-ops?prompt=... | primary
-Ouvrir le dossier | https://... | secondary
-Fermer
+Confirm | elia-subworker-trigger:release-manager?prompt=... | primary
+Open the result | https://... | secondary
+Close
 ```
 
 Or structured, without encoding the prompt yourself:
 
 ```json
-{"label":"Confirmer","trigger":{"agent":"refund-ops","prompt":"Confirme l'envoi du dossier Xiaomi #8R50 puis exécute les étapes 1-3."},"style":"primary"}
+{"label":"Confirm","trigger":{"agent":"release-manager","prompt":"Confirm the deploy of v1.4.2, then run steps 1-3."},"style":"primary"}
 ```
 
 What happens on click: the button (or link) shows a spinner, then `✓ <route>` when the
@@ -155,9 +157,64 @@ trigger is accepted, or `✗ <reason>` when it fails. The card stays one-way —
 answer arrives in its own run, not in the popup. Write the prompt as a complete,
 self-contained instruction: the agent receives exactly that text, with no chat context.
 
-Use it for **next-action confirmations**: a refund dossier ready to send, a deploy to
-approve, a file to publish, a run to relaunch. Never use it to trigger something that
-itself needs another confirmation — the click is the confirmation.
+Use it for **next-action confirmations**: a release ready to publish, a deploy to approve,
+a file to send, a run to relaunch. Never use it to trigger something that itself needs
+another confirmation — the click is the confirmation.
+
+## Answers — ask a question and read the click
+
+A normal card is one-way. When the agent actually needs an answer — a choice between
+options, a yes/no, a permission — pass `answer_file`. The daemon clears that path when the
+card appears, then writes it **atomically, exactly once**: the clicked button, or a
+dismissal/timeout with no button.
+
+```json
+{"title":"Deploy v1.4.2?","message":"Staging is green. Ship it?","level":"warning",
+ "answer_file":"/tmp/answer-deploy.json","wait_seconds":120,
+ "buttons":[
+   {"label":"Ship","action":"dismiss","value":"yes","style":"primary"},
+   {"label":"Not yet","action":"dismiss","value":"no","style":"secondary"}
+ ]}
+```
+
+The file is JSON:
+
+```json
+{"version":1,"id":3,"title":"Deploy v1.4.2?","mode":"notify","source":"Elia","screen":1,
+ "reason":"button","answered_at":"2026-12-05T17:42:11.310Z",
+ "button":{"index":0,"label":"Ship","action":"dismiss","value":"yes","trigger":null,"style":"primary"},
+ "answer_file":"/tmp/answer-deploy.json"}
+```
+
+- `reason` — `button`, `dismissed`, `timeout`, or `closed` (window closed by another path).
+- `button` — `null` unless `reason` is `button`; otherwise `index`, `label`, `action`
+  (`open`, `copy`, `dismiss`, `trigger`), `value` (the URL, the copied text, or the plain
+  `value` you gave), `trigger`, `style`.
+- `answered_at` — ISO timestamp, written by the daemon.
+
+Two ways to read it:
+
+- **Blocking** — `wait_seconds` on the `show_*` call (0–300). The tool call stays open and
+  returns the parsed answer in its result; if the time runs out it says so and the card may
+  still be open.
+- **Polling** — call `get_answer` later with the same `answer_file`; add `wait_seconds`
+  there to wait on that call.
+
+```bash
+mcp-cli call macos-popup get_answer '{"answer_file":"/tmp/answer-deploy.json","wait_seconds":30}'
+```
+
+Rules that make it reliable:
+
+- **one fresh path per question** — two cards on the same file overwrite each other, so
+  include a timestamp or a counter in the name
+- **dismiss, timeout and close are a "no"** — never treat a missing button as consent; check
+  `reason` and `button.value`
+- **only real buttons are recorded** — an `<a href>` link inside the body is navigation, not
+  an answer; put choices in `buttons`
+- **the answer is written before the action runs** — a slow trigger or a browser opening
+  cannot swallow it
+- `answer_file` must be absolute or start with `~/`; the parent directory is created
 
 ## Levels, duration, source
 
@@ -171,7 +228,7 @@ report someone must actually read. `300` is for "he must not miss it"; past that
 card is furniture.
 
 `source` is the little chip on the card, and default is `Elia`. Put the agent or the
-job there (`Gilfoyle`, `Deploy`, `RMA`, `OpenRF`) — Wael reads the chip first to know
+job there (`Build`, `Deploy`, `CI`, `Release`) — Wael reads the chip first to know
 who is talking.
 
 ## Aiming at the right monitor
@@ -198,20 +255,27 @@ shell see it. Paths below are relative to this skill's directory
 
 ```bash
 # notification
-scripts/notify.py notify --title "RMA bloqué" --message "Samsung demande la facture" --level warning --source RMA
+scripts/notify.py notify --title "Build failed" --message "3 tests to fix on main" --level warning --source CI
 
 # report from a file, Markdown rendered
 scripts/notify.py docs --title "Server health" --markdown-file /tmp/report.md --level info --source Ops --duration 60
 
 # HTML card from a file — the layout recipes in references/html-cookbook.md
-scripts/notify.py docs --title "RMA · 30 nov" --html-file /tmp/card.html --level info --source RMA --duration 90
+scripts/notify.py docs --title "Build · 30 nov" --html-file /tmp/card.html --level info --source CI --duration 90
+
+# ask a question and block until the click
+scripts/notify.py notify --title "Deploy v1.4.2?" --message "Approve or dismiss" \
+  --answer-file /tmp/answer-deploy.json --wait 120
+
+# read the answer later
+scripts/notify.py answer --answer-file /tmp/answer-deploy.json
 
 # HTML from stdin
 printf '<div class="row between"><span class="kpi">16</span><span class="pill ok">ok</span></div>' \
-  | scripts/notify.py docs --title "Compte" --html-stdin --source Gilfoyle
+  | scripts/notify.py docs --title "Build" --html-stdin --source CI
 
 # report from stdin / heredoc
-printf '## Run\n- 0 fail\n' | scripts/notify.py docs --title "Tests" --source Gilfoyle
+printf '## Run\n- 0 fail\n' | scripts/notify.py docs --title "Tests" --source CI
 
 # read-only helpers
 scripts/notify.py screens
@@ -263,10 +327,10 @@ inside cells, `\|` escapes a literal pipe. Wide tables scroll horizontally inste
 wrapping, so keep to 4–5 columns at ~430 px.
 
 ```markdown
-| Étape | Statut | Latence | Note |
+| Step | Status | Latency | Note |
 |:--|:-:|--:|:--|
-| Register 17TRACK | **ok** | 120 ms | `POST /register` |
-| Sync colis | ⚠ 1 rejet | 640 ms | `COL12481261127` inconnu |
+| Migrate | **ok** | 120 ms | `alembic upgrade head` |
+| API | ⚠ 1 retry | 640 ms | `/checkout` 503 once |
 | Dashboard | ok | 38 ms | build 16:35 |
 ```
 
@@ -277,11 +341,11 @@ indented rails. Use it for a verdict, a quoted mail, an objection/answer pair. R
 depth is unlimited; past three levels the text has no width left.
 
 ```markdown
-> Synchro terminée à 16:21.
+> Deploy finished at 16:21.
 >
-> > Un colis rejeté n'est pas une panne.
+> > A retried request is not an outage.
 > >
-> > > Seule une tentative sans aucune réussite mérite une alerte rouge.
+> > > Only a run with zero successful attempts deserves a red alert.
 ```
 
 ### Snippets — inline and fenced
@@ -292,9 +356,9 @@ highlighting; a second fence longer than the first lets you put a fence inside a
 
 ```bash
 ```python
-async def sync(tg_id: int) -> dict[str, Any]:
-    res = await track17.register(key, numbers)   # 1 appel, 40 max
-    return {"ok": True, "updated": res["accepted"]}
+async def run_job(job_id: int) -> dict[str, Any]:
+    res = await queue.run(job_id)   # 1 attempt, 3 retries max
+    return {"ok": True, "attempts": res["attempts"]}
 ```
 ```
 
@@ -308,10 +372,10 @@ A four-space indented block also works but carries no label.
 
 ```mermaid
 flowchart LR
-    A[Commande] --> B{Numero de suivi}
-    B -->|XX…JB| C[17TRACK accepte]
-    B -->|COL…| D[Carrier inconnu]
-    C --> E[(order_tracking)]
+    A[Client] --> B{Handler}
+    B -->|valid| C[Queue]
+    B -->|bad input| D[400]
+    C --> E[(Postgres)]
     E --> G[Dashboard]
 ```
 
@@ -353,7 +417,7 @@ legible in one glance, **with no scrolling**. That is the whole point of the mod
 shapes.** In practice that is most reports Wael actually cares about:
 
 - counts, statuses, a "what happened today" timeline
-- dossiers, tickets, deploys, queues, pipelines — anything with rows and states
+- jobs, tickets, deploys, queues, pipelines — anything with rows and states
 - an alert where the severity, the number and the deadline must land in one look
 - a before/after, a comparison, a small dashboard
 
@@ -412,8 +476,8 @@ and reading the screen.
 
 ### Starting points
 
-`references/html-cookbook.md` holds four ready cards: the daily RMA dashboard, a deploy /
-incident card, a dossier board with badges, and a metrics card. Copy the one that matches
+`references/html-cookbook.md` holds four ready cards: the daily status dashboard, a deploy /
+incident card, a job board with badges, and a metrics card. Copy the one that matches
 the shape instead of rebuilding the layout from scratch.
 
 ## Several cards at once
@@ -484,10 +548,11 @@ What makes these cards status and not noise:
 - the same fact never gets two cards; a change of plan is a new card, a repetition is not
 - during a long silent phase, one honest heartbeat beats five invented updates
 
-The card is one-way except for triggers: if the run needs a decision, put the next action
-on a `elia-subworker-trigger:` button. Wael clicks it, the agent receives the prompt, and
-the run continues without a chat round-trip. Anything that cannot be expressed as a
-self-contained prompt still stops for the answer in the chat.
+The card is one-way by default. If the run needs a decision, either put the next action on
+a `elia-subworker-trigger:` button (the agent receives the prompt and the run continues
+without a chat round-trip), or ask the question with `answer_file` and read the chosen
+button. Anything that cannot be expressed as a prompt or a fixed set of choices still
+stops for the answer in the chat.
 
 ## Do not turn the screen into noise
 
@@ -499,8 +564,8 @@ The only exception is the status-channel case above, where Wael loaded this skil
 updates: there the cadence is the job — still milestone-driven, still never a card with
 nothing new in it.
 
-And never a popup for something only the chat can answer — a normal card cannot be replied
-to. A `elia-subworker-trigger:` button is the one exception: it carries the `go` as a
-prompt and sends it to the agent on click.
+And never a popup for something the card cannot carry: a free-form answer still belongs in
+the chat. A fixed choice can be asked with `answer_file`, and a `elia-subworker-trigger:`
+button carries the `go` as a prompt and sends it to the agent on click.
 
 See `references/api.md` for the full parameter surface and the daemon internals.

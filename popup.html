@@ -757,6 +757,9 @@
       action: btn.action,
       value: btn.value,
       trigger: btn.trigger || null,
+      label: btn.label,
+      index,
+      style,
     }));
     return `<button class="${cls}" type="button" data-act="${act}">${escapeHtml(btn.label)}</button>`;
   }
@@ -1180,13 +1183,20 @@
       if (btn.tagName === "A") return;
       let act = {};
       try { act = JSON.parse(btn.dataset.act || "{}"); } catch (_) {}
-      if (!act.action || act.action === "dismiss") return window.popup.sendHeight(-1);
-      if (act.action === "trigger") {
+      // Every button click is reported to the main process first: it is the
+      // answer file's content when the card carries one (trigger included).
+      const action = act.action || "dismiss";
+      if (action === "dismiss") {
+        window.popup.buttonAction(act);
+        return window.popup.sendHeight(-1);
+      }
+      if (action === "trigger") {
+        window.popup.buttonAction(act);
         runTrigger(btn, act.trigger || parseTriggerHref(act.value));
         return;
       }
       window.popup.buttonAction(act);
-      if (act.action === "copy") {
+      if (action === "copy") {
         const label = btn.textContent;
         btn.classList.add("done");
         btn.textContent = "\u2713";

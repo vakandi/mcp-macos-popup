@@ -30,47 +30,47 @@ for a daily check, a run summary, a mailbox pass.
 ```html
 <div class="row between">
   <div>
-    <div class="kpi-label">RMA · lundi 30 novembre</div>
-    <div style="font-size:16px;font-weight:700;letter-spacing:-0.01em">16 dossiers ouverts</div>
+    <div class="kpi-label">Deploys · Monday 30 November</div>
+    <div style="font-size:16px;font-weight:700;letter-spacing:-0.01em">16 runs today</div>
   </div>
-  <span class="pill ok">5 mails aujourd'hui</span>
+  <span class="pill ok">5 passed</span>
 </div>
 
 <div class="grid" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-top:8px">
-  <div class="card" style="padding:6px 8px"><div class="kpi-label">En cours</div><div class="kpi" style="font-size:18px">8</div></div>
-  <div class="card" style="padding:6px 8px"><div class="kpi-label">À déposer</div><div class="kpi" style="font-size:18px;color:#ffbf5a">5</div></div>
-  <div class="card" style="padding:6px 8px"><div class="kpi-label">Enlèvement</div><div class="kpi" style="font-size:18px;color:#63e884">01/12</div></div>
-  <div class="card" style="padding:6px 8px"><div class="kpi-label">Nouveaux</div><div class="kpi" style="font-size:18px">1</div></div>
+  <div class="card" style="padding:6px 8px"><div class="kpi-label">Running</div><div class="kpi" style="font-size:18px">8</div></div>
+  <div class="card" style="padding:6px 8px"><div class="kpi-label">Queued</div><div class="kpi" style="font-size:18px;color:#ffbf5a">5</div></div>
+  <div class="card" style="padding:6px 8px"><div class="kpi-label">Next window</div><div class="kpi" style="font-size:18px;color:#63e884">01/12</div></div>
+  <div class="card" style="padding:6px 8px"><div class="kpi-label">Failed</div><div class="kpi" style="font-size:18px">1</div></div>
 </div>
 
-<div class="kpi-label" style="margin-top:10px">Aujourd'hui</div>
+<div class="kpi-label" style="margin-top:10px">Today</div>
 <div style="margin-top:3px">
   <div class="row" style="gap:6px;margin:2px 0">
-    <span class="pill" style="background:rgba(10,132,255,.18);color:#6cb6ff;width:48px;justify-content:center">HP</span>
+    <span class="pill" style="background:rgba(10,132,255,.18);color:#6cb6ff;width:48px;justify-content:center">CI</span>
     <span class="mono muted" style="width:44px;flex:0 0 auto">08:01</span>
-    <span class="small">CSO <b>BXPS5239-01</b> confirmé</span>
+    <span class="small">build <b>#412</b> passed</span>
   </div>
   <div class="row" style="gap:6px;margin:2px 0">
-    <span class="pill" style="background:rgba(255,159,10,.18);color:#ffbf5a;width:48px;justify-content:center">Acer</span>
+    <span class="pill" style="background:rgba(255,159,10,.18);color:#ffbf5a;width:48px;justify-content:center">Deploy</span>
     <span class="mono muted" style="width:44px;flex:0 0 auto">12:16</span>
-    <span class="small">Neo 18 · clavier HS, renvoi SAV</span>
+    <span class="small">v1.4.2 · live in 4 min 12</span>
   </div>
 </div>
 
 <div class="row between" style="margin-top:10px">
-  <span class="kpi-label">À déposer · étiquettes reçues</span>
-  <span class="pill bad">4 dorment depuis 10-11 j</span>
+  <span class="kpi-label">Queued · waiting on approval</span>
+  <span class="pill bad">4 waiting 10-11 min</span>
 </div>
 <div style="margin-top:3px">
   <div class="row between" style="margin:2px 0">
-    <span class="small"><b>Samsung</b> <span class="mono">8R50421883324</span></span>
-    <span class="pill bad">11 j</span>
+    <span class="small"><b>web</b> <span class="mono">#98</span></span>
+    <span class="pill bad">11 min</span>
   </div>
 </div>
 
 <div class="row between" style="margin-top:9px">
-  <span class="small muted">Colissimo valables jusqu'au <b>09/12</b></span>
-  <span class="small muted">OpenRF · 30/11 17:45</span>
+  <span class="small muted">Freeze window until <b>09/12</b></span>
+  <span class="small muted">CI · 30/11 17:45</span>
 </div>
 ```
 
@@ -111,38 +111,38 @@ For "it shipped", "it broke", "it is blocked". One badge, three facts, one actio
 
 ---
 
-## 3. Dossier board — rows with a face, a state and an age
+## 3. Job board — rows with a name, a state and an age
 
-Best for 4–6 items you would otherwise list in prose: RMA dossiers, tickets, PRs, invoices.
+Best for 4–6 items you would otherwise list in prose: jobs, tickets, PRs, invoices.
 
 ```html
 <div class="row between">
-  <div class="kpi-label">Dossiers actifs</div>
+  <div class="kpi-label">Active jobs</div>
   <span class="pill">6</span>
 </div>
 
 <div class="card" style="margin-top:6px;padding:7px 9px">
   <div class="row between">
-    <span class="small"><b>HP</b> · ZBook 8 G1ak · <span class="mono">5CG5502XRW</span></span>
-    <span class="pill ok">enlèvement 01/12</span>
+    <span class="small"><b>api</b> · deploy #412 · <span class="mono">682082f</span></span>
+    <span class="pill ok">live 01/12</span>
   </div>
-  <div class="small muted" style="margin-top:2px">case 5167326561 · CSO BXPS5239-01 · UPS</div>
+  <div class="small muted" style="margin-top:2px">run 5167326561 · build 38 s · p95 212 ms</div>
 </div>
 
 <div class="card" style="margin-top:6px;padding:7px 9px">
   <div class="row between">
-    <span class="small"><b>Acer</b> · Helios Neo 18 · <span class="mono">NHQVEEF00D5262C5E47600</span></span>
-    <span class="pill warn">sans étiquette</span>
+    <span class="small"><b>web</b> · build #98 · <span class="mono">9f2c1ab</span></span>
+    <span class="pill warn">no artifact</span>
   </div>
-  <div class="small muted" style="margin-top:2px">case 261128-005447 · form 28/11 · facture 2 299 €</div>
+  <div class="small muted" style="margin-top:2px">run 261128-005447 · opened 28/11 · 2 retries</div>
 </div>
 
 <div class="card" style="margin-top:6px;padding:7px 9px">
   <div class="row between">
-    <span class="small"><b>Samsung</b> · S26 Ultra · <span class="mono">8R50420681303</span></span>
-    <span class="pill bad">11 j sans dépôt</span>
+    <span class="small"><b>worker</b> · migration · <span class="mono">2026_12_drop_cache</span></span>
+    <span class="pill bad">11 h behind</span>
   </div>
-  <div class="small muted" style="margin-top:2px">étiquette 19/11 · valable jusqu'au 09/12</div>
+  <div class="small muted" style="margin-top:2px">started 19/11 · window until 09/12</div>
 </div>
 ```
 
@@ -154,20 +154,20 @@ When the question is "how much / how many", tiles plus a ranked list beat any gr
 480 px. Bars are optional and must stay decorative (`.bar > i` with `width:%`).
 
 ```html
-<div class="kpi-label">Aujourd'hui</div>
+<div class="kpi-label">Today</div>
 <div class="row between" style="margin-top:2px">
-  <span class="kpi">1 190 €</span>
-  <span class="pill ok">+18 % vs hier</span>
+  <span class="kpi">1 190</span>
+  <span class="pill ok">+18 % vs yesterday</span>
 </div>
 
 <div class="grid grid-2" style="margin-top:8px">
-  <div class="card" style="padding:6px 8px"><div class="kpi-label">Commandes</div><div class="kpi" style="font-size:18px">42</div></div>
-  <div class="card" style="padding:6px 8px"><div class="kpi-label">Panier moyen</div><div class="kpi" style="font-size:18px">28 €</div></div>
+  <div class="card" style="padding:6px 8px"><div class="kpi-label">Sessions</div><div class="kpi" style="font-size:18px">1 842</div></div>
+  <div class="card" style="padding:6px 8px"><div class="kpi-label">Signups</div><div class="kpi" style="font-size:18px">42</div></div>
 </div>
 
 <div class="kpi-label" style="margin-top:10px">Top sources</div>
 <div style="margin-top:3px">
-  <div class="row between" style="margin:2px 0"><span class="small">Google organique</span><span class="mono">612</span></div>
+  <div class="row between" style="margin:2px 0"><span class="small">Google organic</span><span class="mono">612</span></div>
   <div class="row between" style="margin:2px 0"><span class="small">Direct</span><span class="mono">248</span></div>
   <div class="row between" style="margin:2px 0"><span class="small">X / Twitter</span><span class="mono">96</span></div>
 </div>
@@ -184,7 +184,7 @@ When the question is "how much / how many", tiles plus a ranked list beat any gr
 
 Do not hand-type numbers you can query. The pattern that works:
 
-1. pull the facts (dossiers, orders, mail counts, test results) with the tool that owns them
+1. pull the facts (jobs, records, mail counts, test results) with the tool that owns them
 2. compute the three or four numbers the card will show — in a script, not in your head
 3. render the HTML into `/tmp/card.html`
 4. send it with `notify.py docs --html-file`

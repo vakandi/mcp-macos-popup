@@ -15,81 +15,82 @@ the rest scrolls.
 ## 1. Verdict — one decision, one table, one quote
 
 ````markdown
-## RMA Xiaomi 15 Ultra — étiquette reçue
+## Deploy v1.4.2 — live
 
-| Champ | Valeur |
+| Field | Value |
 |:--|:--|
-| Suivi | `XX123891042JB` |
-| Statut 17TRACK | **InfoReceived** depuis le 20/11 |
-| Action | déposer le colis avant le 04/12 |
+| Commit | `682082f` |
+| Status | **green** since 16:21 |
+| Action | none — watch the error rate |
 
-> Le transporteur n'a scanné aucun mouvement : le colis est toujours chez l'expéditeur.
+> Staging ran the full suite: 42/42, p95 212 ms.
 >
-> > Ne pas relancer le SAV avant le premier scan, sinon la demande est classée sans suite.
+> > Roll back only if the 5xx rate passes 1 % for ten minutes.
 
 ```buttons
-Ouvrir OpenRF | https://openrf.surfai.tech | primary
-Copier le numéro | copy:XX123891042JB
-Fermer
+Open elia.run | https://elia.run | primary
+Copy the commit | copy:682082f
+Close
 ```
 ````
 
 `target` must be `http(s)://` to open the browser; anything else (a `file://` path
-included) is treated as a `copy:` payload. A local dossier is reached through the dashboard
+included) is treated as a `copy:` payload. A local report is reached through the dashboard
 or a small local server, never through a button pointing at a file.
 
 ## 2. Review — a diff that reads in three seconds
 
 ````markdown
-## `tracking.py` — 1 fichier, +9/−4
+## `client.py` — 1 file, +9/−4
 
 ```diff
-@@ user_tracking_settings
-- last_sync = now            # tentative
-+ last_sync = now            # tentative
-+ last_ok   = now            # reussie (>= 1 colis mis a jour)
+@@ request_retry
+- timeout = 30            # one attempt
+- retries = 0
++ timeout = 30            # per attempt
++ retries = 2
 ```
 
-| Contrôle | Résultat |
+| Check | Result |
 |:--|:-:|
 | `py_compile` | ok |
-| 401 sans clé | ok |
-| sync filtrée sur 1 colis | ok |
+| 401 without key | ok |
+| timeout then retry | ok |
 ````
 
 ## 3. Incident — the smallest diagram that explains it
 
 ````markdown
-## `COL12481261127` — carrier introuvable
+## `POST /checkout` — 500 since 16:02
 
 ```mermaid
 flowchart LR
-    A[Commande 12] --> B{Numero}
-    B -->|XX…JB| C[17TRACK accepte]
-    B -->|COL…| D[Rejete]
-    C --> E[(order_tracking)]
+    A[Client] --> B{Handler}
+    B -->|valid| C[(Postgres)]
+    B -->|timeout| D[503]
+    C --> E[200]
 ```
 
-> `COL…` est une référence ICP, pas un numéro de colis : 17TRACK ne peut pas en déduire un
-> transporteur. Le numéro réel est `44752923`.
+> The upstream pool is exhausted: `pool_size=5`, and every request holds a connection
+> across an external call. The fix is a shorter timeout, not a bigger pool.
 
-| Colis | État | Dernière synchro |
+| Probe | State | Last check |
 |:--|:--|--:|
-| `XX123891042JB` | en préparation | 16:21 |
-| `COL12481261127` | rejeté | 16:21 |
+| `GET /health` | ok | 16:21 |
+| `POST /checkout` | 500 | 16:21 |
 ````
 
 ## 4. Metrics — a table and nothing else
 
 ````markdown
-## OpenRF — 24 h
+## API — 24 h
 
-| Métrique | Valeur | Δ |
+| Metric | Value | Δ |
 |:--|--:|--:|
-| Commandes suivies | 6 | +1 |
-| Synchros réussies | 23/24 | −1 |
-| Rejets transporteur | 1 | = |
-| Latence p95 | 812 ms | −40 ms |
+| Requests | 6 812 | +4 % |
+| 5xx | 3 | −2 |
+| p95 | 812 ms | −40 ms |
+| Uptime | 99.98 % | = |
 ````
 
 ## Rules of thumb
@@ -97,7 +98,7 @@ flowchart LR
 - **One idea per card.** A verdict and a changelog are two cards, or the second one is
   never read.
 - **A table beats a bullet list** the moment there are three fields per item.
-- **A quote is for someone else's words** — a vendor mail, a carrier status, a verdict you
+- **A quote is for someone else's words** — a vendor mail, an upstream status, a verdict you
   did not write. Your own conclusion goes in a paragraph or a table row, not in a rail.
 - **A diagram earns its place only when it removes a sentence.** Eight nodes, `LR`, short
   labels; beyond that it is decoration.

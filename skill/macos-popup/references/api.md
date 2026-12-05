@@ -31,6 +31,11 @@ direct HTTP call; the default is 5789.
 - `duration` — seconds, default 8, clamped to 3–300.
 - `source` — chip label, default `Elia`.
 - `screen` — display id / index / label / `primary` / `focused`; default primary.
+- `answer_file` — absolute JSON path (or `~/...`). The daemon clears it when the card
+  appears, then writes it atomically exactly once: the clicked button, or `reason:
+  dismissed / timeout / closed`. Use a fresh path per question.
+- `wait_seconds` — requires `answer_file`; blocks the call 0–300 s and returns the parsed
+  answer in the tool result (0 = return immediately).
 
 Card width 380 px. Long messages are clipped by the card, so the conclusion belongs
 in the first sentence.
@@ -97,8 +102,8 @@ Utility classes provided by the renderer: `.row` `.between` `.grid` `.grid-2` `.
 button opens his default browser — the logged-in session — in one click, which a link in a
 paragraph never guarantees.
 
-- object form: `{"label":"Ouvrir le fil","url":"https://…"}` → default browser;
-  `{"label":"Copier","copy":"137403"}` → clipboard; `{"label":"Fermer"}` → dismiss;
+- object form: `{"label":"Open the result","url":"https://…"}` → default browser;
+  `{"label":"Copy the SHA","copy":"682082f"}` → clipboard; `{"label":"Close"}` → dismiss;
   `style` = `primary` | `secondary` | `danger`.
 - string form: `"Label | https://… | primary"` (`copy:value`, `dismiss` for the others).
 - `show_docs` also renders a fenced `buttons` block in place, one button per line, same
@@ -108,8 +113,42 @@ paragraph never guarantees.
   another protocol handler.
 - Rendering: `.btn` row under the body, first button primary and tinted with the card level,
   a copy flashes `✓` for 1.2 s, a dismiss closes the card.
-- A button is fire-and-forget: it returns nothing to the agent. Never put a question on a
-  button and wait for the answer — that stays in the chat.
+- Without `answer_file` a button returns nothing to the agent. With one, every click (and
+  dismiss/timeout/close) is written to that JSON file; `wait_seconds` or `get_answer`
+  returns it. See **Answers** below.
+
+## Answers (answer_file / wait_seconds)
+
+The daemon clears `answer_file` when the card is created, then writes it **once** on the
+first resolution: a button click, `dismissed`, `timeout`, or `closed`. The write happens
+before the action runs (browser, clipboard, trigger), so a slow action cannot swallow it.
+The file is mode 0600; the parent directory is created.
+
+Payload:
+
+```json
+{"version":1,"id":3,"title":"Deploy v1.4.2?","mode":"notify","source":"Elia","screen":1,
+ "reason":"button","answered_at":"2026-12-05T17:42:11.310Z",
+ "button":{"index":0,"label":"Ship","action":"dismiss","value":"yes","trigger":null,"style":"primary"},
+ "answer_file":"/tmp/answer-deploy.json"}
+```
+
+- `reason` — `button`, `dismissed`, `timeout`, `closed`.
+- `button` — `null` unless `reason` is `button`; then `index` (0-based), `label` (60 chars
+  max), `action` (`open` / `copy` / `dismiss` / `trigger`), `value` (URL, copied text, or the
+  plain `value` you set on the button), `trigger` (`{agent,prompt,url}` or `null`), `style`.
+- Only real `buttons` are recorded. An `<a href>` inside an HTML body is navigation, not an
+  answer.
+- Dismiss/timeout/close mean **no button was chosen** — never read them as consent.
+
+Two reads:
+
+- `wait_seconds` on the `show_*` call — blocks up to 300 s and appends the parsed answer to
+  the tool result; on expiry it says no answer arrived and the card may still be open.
+- `get_answer` — `{"answer_file": "...", "wait_seconds": 0}` returns the existing answer or
+  says it is missing; a positive `wait_seconds` polls up to 300 s.
+
+`answer_file` must be absolute or start with `~/`; `wait_seconds` without it is an error.
 
 ## list_screens
 

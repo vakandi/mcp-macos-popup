@@ -9,6 +9,7 @@ It shows dark glassy popup cards on macOS and lets an AI agent target a specific
 - `show_popup` — quick notification popup
 - `show_docs` — larger Markdown popup
 - `show_html` — same card, sanitized HTML body (dashboards, KPI tiles, badges, SVG)
+- `get_answer` — read the JSON answer a card wrote to its `answer_file`
 - `dismiss_all_popups` — close all popups
 - `list_screens` — list connected displays
 - `get_focused_screen` — return the focused display
@@ -45,7 +46,7 @@ Raw HTML is escaped in Markdown mode, not rendered.
 ## HTML mode (`show_html`, or `show_docs` with `format:"html"`)
 
 Same 480 px card, but the body is a sanitized HTML fragment — the mode for KPI tiles,
-status badges, event lists, dossier boards and anything that has to be *seen* rather than
+status badges, event lists, job boards and anything that has to be *seen* rather than
 read. A 480 px card holds a four-tile row, a dated list, coloured state pills and an alert
 row, legible at a glance with no scrolling.
 
@@ -66,8 +67,25 @@ Utility classes shipped by the renderer: `.row` `.between` `.grid` `.grid-2` `.g
 `.small` `.right` `.center`.
 
 ```bash
-mcp-cli call macos-popup show_html '{"title":"RMA","html":"<div class=\"row between\"><span class=\"kpi\">16</span><span class=\"pill ok\">5 mails</span></div>"}'
+mcp-cli call macos-popup show_html '{"title":"Build","html":"<div class=\"row between\"><span class=\"kpi\">16</span><span class=\"pill ok\">5 passed</span></div>"}'
 ```
+
+## Answers (`answer_file`)
+
+A card can ask a question: pass `answer_file` (absolute path or `~/...`) and the daemon
+clears that file when the card appears, then writes it **atomically exactly once** — the
+clicked button, or `reason: dismissed / timeout / closed`. Add `wait_seconds` to block the
+`show_*` call and receive the answer in its result, or read it later with `get_answer`.
+
+```bash
+mcp-cli call macos-popup show_docs '{"title":"Deploy v1.4.2?","markdown":"Staging is green.","answer_file":"/tmp/answer-deploy.json","wait_seconds":120,"buttons":[{"label":"Ship","action":"dismiss","value":"yes","style":"primary"},{"label":"Not yet","action":"dismiss","value":"no"}]}'
+mcp-cli call macos-popup get_answer '{"answer_file":"/tmp/answer-deploy.json","wait_seconds":30}'
+```
+
+The file carries `reason` (`button`, `dismissed`, `timeout`, `closed`), `answered_at`, and
+`button` = `{index, label, action, value, trigger, style}` or `null`. Only real `buttons`
+are recorded; an `<a href>` link is navigation, not an answer. Use a fresh path per
+question — dismiss, timeout and close mean no button was chosen.
 
 ## Card layout
 
@@ -105,7 +123,7 @@ Electron is installed automatically as a dependency.
 ## Usage
 
 ```bash
-mcp-cli call macos-popup show_popup '{"title":"Elia","message":"the answer","level":"info","duration":10}'
+mcp-cli call macos-popup show_popup '{"title":"Deploy","message":"v1.4.2 is live","level":"info","duration":10}'
 mcp-cli call macos-popup list_screens '{}'
 mcp-cli call macos-popup get_focused_screen '{}'
 ```
@@ -115,7 +133,7 @@ mcp-cli call macos-popup get_focused_screen '{}'
 If four displays are connected, call `list_screens` or `get_focused_screen` first, then pass the chosen display id as `screen`:
 
 ```bash
-mcp-cli call macos-popup show_popup '{"title":"Elia","message":"hello","screen":"focused"}'
+mcp-cli call macos-popup show_popup '{"title":"Build","message":"hello","screen":"focused"}'
 ```
 
 ## Development

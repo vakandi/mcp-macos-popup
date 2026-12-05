@@ -1,3 +1,46 @@
+# v2.2.0 — Answers from cards
+
+Released 2026-12-05.
+
+## Highlights
+
+- **Ask a question on a card.** `show_popup`, `show_docs` and `show_html` accept
+  `answer_file` (absolute JSON path). The file is cleared when the card appears and written
+  atomically exactly once: on a button click, or with `reason: dismissed / timeout /
+  closed`. The answer carries `id`, `title`, `mode`, `source`, `screen`, `answered_at`, and
+  the button (`index`, `label`, `action`, `value`, `trigger`, `style`).
+- **Blocking or polling.** `wait_seconds` (0–300) on the `show_*` call blocks and returns
+  the parsed answer in the tool result. The new `get_answer` tool reads the file later, or
+  waits on it, for the non-blocking pattern.
+- **Written before the action runs.** A slow trigger, browser open or clipboard write can
+  never swallow the click. One card, one answer; later events are ignored.
+- **Fresh path per question.** The daemon clears the target when the card is created, so a
+  stale answer from a previous card cannot be read as the new one.
+- **Skill, README and notify.py updated.** The bundled skill documents the payload and the
+  two read patterns; `scripts/notify.py` gains `--answer-file`, `--wait` and an `answer`
+  subcommand, including the HTTP fallback.
+
+## Behaviour
+
+- `answer_file` must be absolute or start with `~/`; the parent directory is created and the
+  file is written mode 0600.
+- `reason` is `button`, `dismissed`, `timeout`, or `closed`. A dismissal is **not** consent:
+  check `reason` and `button.value`.
+- Only real `buttons` are recorded. An `<a href>` in an HTML body stays navigation.
+
+## Upgrade
+
+`npm install -g mcp-macos-popup@2.2.0`
+
+## Files
+
+- `answers.js` — atomic answer writer (tmp + rename, 0600, mkdir).
+- `main.js`, `popup.html`, `preload.js` — answer wiring on click, dismiss, timeout, close.
+- `server.py` — `answer_file` / `wait_seconds` on the three card tools, `get_answer`.
+- `README.md`, `RELEASE_NOTES.md`, `skill/macos-popup/` — documentation.
+
+---
+
 # v2.1.0 — Subworker triggers from cards
 
 Released 2026-11-30.
@@ -8,7 +51,7 @@ Released 2026-11-30.
 - **Elia mark on every trigger control.** Trigger buttons and trigger links now show the Elia icon, so a confirmation control is recognisable at a glance.
 - **Two routing paths.** The daemon calls EliaTopBar on `127.0.0.1:5790`, which routes to `devin acp` or the Bun bridge according to the agent config. If EliaTopBar is not running, it falls back to the Bun bridge on `:5656`.
 - **Optional follow-up URL.** Add `&url=https://...` to open a page after the trigger succeeds.
-- **Skill and refund-ops updated.** The `macos-popup` skill documents the scheme; `refund-ops` now ends its runs with confirmation buttons.
+- **Skill and consumer agents updated.** The `macos-popup` skill documents the scheme; agents can end their runs with confirmation buttons.
 
 ## Grammar
 

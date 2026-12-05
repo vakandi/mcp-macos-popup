@@ -9,13 +9,16 @@
  *   GET  /health          -> {"ok":true}
  *   GET  /screens         -> list every display + the focused one
  *   GET  /focused_screen  -> the display that currently has focus
- *   POST /popup           -> create a popup {mode,title,message,markdown,level,duration,source,screen,buttons}
+ *   POST /popup           -> create a popup {mode,title,message,markdown,level,duration,source,screen,buttons,answer_file}
  *                            buttons: [{label,url|copy|trigger|action+value,style}] or "Label | url | style"
  *                            fenced ```buttons blocks in markdown render the same thing.
  *                            url/target may be an elia-subworker-trigger: href; trigger is
  *                            {agent,prompt,url?} and posts to EliaTopBar :5790 (Devin/opencode
  *                            routing) with the Bun bridge :5656 as fallback.
- *   POST /dismiss_all     -> close every open popup
+ *                            answer_file: absolute JSON path; receives the clicked button,
+ *                            or reason "dismissed"/"timeout"/"closed", written once and
+ *                            atomically so an agent can wait on the file.
+ *   POST /dismiss_all     -> close every open popup (writes a "dismissed" answer first)
  */
 
 const { app, BrowserWindow, screen, nativeTheme, shell, clipboard, ipcMain } = require("electron");
@@ -23,6 +26,7 @@ const http = require("http");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { normalizeAnswerFile, clearAnswerFile, writeAnswerFile } = require("./answers.js");
 
 const PORT = parseInt(process.env.POPUP_PORT || "5789", 10);
 const MARGIN = 16;
@@ -134,6 +138,60 @@ function closePopup(item) {
   setTimeout(() => {
     if (!item.win.isDestroyed()) item.win.close();
   }, 260);
+}
+
+// ─── Answer files ───────────────────────────────────────────────────────────
+//
+// A card created with `answer_file` leaves exactly one JSON object on disk the
+// first time it is resolved: a button click (reason "button"), a dismissal
+// ("dismissed"), the duration running out ("timeout"), or the window closing by
+// another path ("closed"). Later events are ignored — one card, one answer.
+//
+// Write happens before the action runs (browser open, clipboard, trigger) so a
+// crash or a slow trigger can never swallow the answer.
+
+function answerPayload(item, reason, button) {
+  return {
+    version: 1,
+    id: item.id,
+    title: item.title,
+    mode: item.mode,
+    source: item.source,
+    screen: item.displayId,
+    reason,
+    answered_at: new Date().toISOString(),
+    button: button || null,
+    answer_file: item.answerFile,
+  };
+}
+
+function writeAnswer(item, reason, button) {
+  if (!item.answerFile || item.answered) return false;
+  try {
+    writeAnswerFile(item.answerFile, answerPayload(item, reason, button));
+    item.answered = true;
+    console.log(`[daemon] answer #${item.id} ${reason} -> ${item.answerFile}`);
+    return true;
+  } catch (err) {
+    console.error("[daemon] answer write failed:", err && err.message ? err.message : err);
+    return false;
+  }
+}
+
+function buttonAnswer(act) {
+  const action = String(act.action || "dismiss");
+  const value = act.value == null ? "" : String(act.value);
+  const trigger = action === "trigger"
+    ? normalizeTrigger(act.trigger) || parseTriggerHref(value)
+    : null;
+  return {
+    index: Number.isInteger(act.index) && act.index >= 0 ? act.index : null,
+    label: String(act.label || "").slice(0, 60),
+    action,
+    value: value.slice(0, 2000),
+    trigger: trigger ? { agent: trigger.agent, prompt: trigger.prompt, url: trigger.url } : null,
+    style: String(act.style || ""),
+  };
 }
 
 // ─── Action buttons ─────────────────────────────────────────────────────────
@@ -354,6 +412,14 @@ function createPopup(data) {
   const display = resolveDisplay(data.screen);
   const displayId = display.id;
 
+  const rawAnswerFile = data.answer_file == null ? "" : String(data.answer_file).trim();
+  const answerFile = normalizeAnswerFile(rawAnswerFile);
+  if (rawAnswerFile && !answerFile) {
+    throw new Error("answer_file must be an absolute path (or start with ~/)");
+  }
+  // A stale answer from a previous question must never be read as this one's.
+  if (answerFile) clearAnswerFile(answerFile);
+
   const win = new BrowserWindow({
     width,
     height: 160,
@@ -405,11 +471,14 @@ function createPopup(data) {
     }
   });
 
-  const item = { win, height: 160, id, displayId, col: 0 };
+  const item = { win, height: 160, id, displayId, col: 0, title: String(data.title || ""), mode, source: String(data.source || ""), answerFile, answered: false };
   const stack = getStack(displayId);
   stack.push(item);
 
-  win.on("closed", () => removeFromStack(item));
+  win.on("closed", () => {
+    writeAnswer(item, "closed", null);
+    removeFromStack(item);
+  });
 
   win.webContents.on("did-finish-load", () => {
     win.webContents.send("popup-data", { id, mode, level, duration, title: data.title || "", message: data.message || "", markdown: data.markdown || "", format: data.format === "html" ? "html" : "markdown", source: data.source || "", screen: displayId, buttons: sanitizeButtons(data.buttons) });
@@ -425,16 +494,25 @@ function createPopup(data) {
     win.showInactive();
     repositionStack(displayId);
     setTimeout(() => {
-      if (!win.isDestroyed()) closePopup(item);
+      if (!win.isDestroyed()) {
+        writeAnswer(item, "timeout", null);
+        closePopup(item);
+      }
     }, duration * 1000);
   };
   win.webContents.on("ipc-message", (e, ch, ...args) => {
     if (ch === "content-height") {
       const h = args[0];
-      if (h === -1) return closePopup(item);
+      if (h === -1) {
+        // A close-button click, a click on a notify card, or a dismiss button.
+        // A dismiss button already wrote its "button" answer; this is a no-op then.
+        writeAnswer(item, "dismissed", null);
+        return closePopup(item);
+      }
       onHeight(e, h);
     } else if (ch === "button-action") {
       const act = args[0] || {};
+      writeAnswer(item, "button", buttonAnswer(act));
       const value = act.value == null ? "" : String(act.value);
       if (act.action === "open" && /^https?:\/\//i.test(value)) {
         shell.openExternal(value);
@@ -450,7 +528,10 @@ function createPopup(data) {
 
 function dismissAll() {
   for (const stack of stacks.values()) {
-    for (const item of [...stack]) closePopup(item);
+    for (const item of [...stack]) {
+      writeAnswer(item, "dismissed", null);
+      closePopup(item);
+    }
   }
 }
 

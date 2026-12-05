@@ -84,6 +84,106 @@ def _buttons(args: dict) -> list | None:
     return raw if isinstance(raw, list) and raw else None
 
 
+# ─── Answer files ───────────────────────────────────────────────────────────
+#
+# A card that carries `answer_file` leaves one JSON object on disk when it is
+# resolved: the clicked button, or reason "dismissed" / "timeout" / "closed".
+# `wait_seconds` turns the show_* call itself into a question: it blocks until
+# the file appears, then returns the answer in the tool result. `get_answer`
+# reads (or waits on) the same file later, for the non-blocking pattern.
+
+MAX_WAIT_SECONDS = 300.0
+ANSWER_POLL_INTERVAL = 0.25
+
+ANSWER_PROPERTIES = {
+    "answer_file": {
+        "type": "string",
+        "description": (
+            "Absolute path (or ~/...) of a JSON file that receives the answer. The daemon "
+            "clears the file when the card appears, then writes it atomically exactly once: "
+            "on a button click (reason 'button' with index/label/action/value/trigger/style), "
+            "on dismissal ('dismissed'), on duration expiry ('timeout'), or on an unexpected "
+            "window close ('closed'). Use a fresh path per question."
+        ),
+    },
+    "wait_seconds": {
+        "type": "number",
+        "description": (
+            "Requires answer_file. Block the call until the answer is written or this many "
+            "seconds pass (0-300, default 0 = return immediately). With a positive value the "
+            "tool result carries the clicked answer, turning the card into a real question."
+        ),
+    },
+}
+
+
+def _answer_file(args: dict[str, Any]) -> tuple[str | None, str | None]:
+    """Resolve `answer_file` to an absolute path. Returns (path, error)."""
+    raw = args.get("answer_file")
+    if raw is None:
+        return None, None
+    text = str(raw).strip()
+    if not text:
+        return None, None
+    if text == "~" or text.startswith("~/"):
+        text = os.path.expanduser(text)
+    if not os.path.isabs(text):
+        return None, f"Error: answer_file must be an absolute path (or start with ~/), got {text!r}"
+    if len(text) > 1024:
+        return None, "Error: answer_file path is too long (1024 chars max)"
+    return text, None
+
+
+def _wait_seconds(args: dict[str, Any]) -> float:
+    try:
+        value = float(args.get("wait_seconds", 0) or 0)
+    except (TypeError, ValueError):
+        value = 0.0
+    return max(0.0, min(value, MAX_WAIT_SECONDS))
+
+
+def _read_answer(path: str) -> dict | None:
+    """Return the parsed answer, or None when it does not exist / is not ready."""
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {"value": data}
+    except (FileNotFoundError, NotADirectoryError, PermissionError):
+        return None
+    except (json.JSONDecodeError, OSError, UnicodeDecodeError):
+        return None
+
+
+def _await_answer(path: str, seconds: float) -> dict | None:
+    deadline = time.monotonic() + max(0.0, seconds)
+    while True:
+        data = _read_answer(path)
+        if data is not None:
+            return data
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(ANSWER_POLL_INTERVAL)
+
+
+def _answer_suffix(path: str | None, wait_seconds: float) -> str:
+    """Text appended to a show_* result when the card carries an answer file."""
+    if not path:
+        return ""
+    if wait_seconds <= 0:
+        return f"\nAnswer file: {path}"
+    data = _await_answer(path, wait_seconds)
+    if data is None:
+        return (
+            f"\nAnswer file: {path}\n"
+            f"No answer after {wait_seconds:g}s — the card may still be open. "
+            "Read it later with get_answer."
+        )
+    return (
+        f"\nAnswer file: {path}\nAnswer received:\n"
+        + json.dumps(data, ensure_ascii=False, indent=2)
+    )
+
+
 # A card is a glance, not a data dump. 400k chars is already ~10x a full screen;
 # beyond that the payload is a mistake (or a file pasted by accident).
 MAX_DOC_CHARS = 400_000
@@ -194,6 +294,13 @@ def handle_show_popup(args: dict[str, Any]) -> dict:
     if level not in LEVELS:
         level = "info"
 
+    answer_file, answer_error = _answer_file(args)
+    if answer_error:
+        return {"content": [{"type": "text", "text": answer_error}], "isError": True}
+    wait_seconds = _wait_seconds(args)
+    if wait_seconds > 0 and not answer_file:
+        return {"content": [{"type": "text", "text": "Error: wait_seconds requires answer_file"}], "isError": True}
+
     result = _deliver("/popup", {
         "mode": "notify",
         "title": title or "Notification",
@@ -203,8 +310,11 @@ def handle_show_popup(args: dict[str, Any]) -> dict:
         "source": source,
         "screen": screen,
         "buttons": _buttons(args),
+        "answer_file": answer_file,
     })
     text = "Popup displayed on screen." if result.get("ok") else f"Failed: {result.get('error')}"
+    if result.get("ok"):
+        text += _answer_suffix(answer_file, wait_seconds)
     return {"content": [{"type": "text", "text": text}], "isError": not result.get("ok", False)}
 
 
@@ -223,6 +333,13 @@ def handle_show_docs(args: dict[str, Any]) -> dict:
     if level not in LEVELS:
         level = "info"
 
+    answer_file, answer_error = _answer_file(args)
+    if answer_error:
+        return {"content": [{"type": "text", "text": answer_error}], "isError": True}
+    wait_seconds = _wait_seconds(args)
+    if wait_seconds > 0 and not answer_file:
+        return {"content": [{"type": "text", "text": "Error: wait_seconds requires answer_file"}], "isError": True}
+
     result = _deliver("/popup", {
         "mode": "docs",
         "format": fmt,
@@ -233,9 +350,12 @@ def handle_show_docs(args: dict[str, Any]) -> dict:
         "source": source,
         "screen": screen,
         "buttons": _buttons(args),
+        "answer_file": answer_file,
     })
     kind = "HTML" if fmt == "html" else "Docs"
     text = f"{kind} popup displayed on screen." if result.get("ok") else f"Failed: {result.get('error')}"
+    if result.get("ok"):
+        text += _answer_suffix(answer_file, wait_seconds)
     return {"content": [{"type": "text", "text": text}], "isError": not result.get("ok", False)}
 
 
@@ -290,6 +410,32 @@ def handle_get_focused_screen(args: dict[str, Any]) -> dict:
     return {"content": [{"type": "text", "text": text}]}
 
 
+def handle_get_answer(args: dict[str, Any]) -> dict:
+    """Read the answer file, optionally waiting for it to appear."""
+    path, error = _answer_file(args)
+    if error:
+        return {"content": [{"type": "text", "text": error}], "isError": True}
+    if not path:
+        return {"content": [{"type": "text", "text": "Error: answer_file is required"}], "isError": True}
+
+    wait_seconds = _wait_seconds(args)
+    data = _await_answer(path, wait_seconds) if wait_seconds > 0 else _read_answer(path)
+    if data is None:
+        waited = f" after {wait_seconds:g}s" if wait_seconds > 0 else ""
+        return {
+            "content": [{
+                "type": "text",
+                "text": f"Pending: no answer written yet{waited}.\nFile: {path}",
+            }],
+        }
+    return {
+        "content": [{
+            "type": "text",
+            "text": "Answer:\n" + json.dumps(data, ensure_ascii=False, indent=2),
+        }],
+    }
+
+
 # ─── Tool definitions ───────────────────────────────────────────────────────
 
 TOOLS: dict[str, dict] = {
@@ -305,7 +451,11 @@ TOOLS: dict[str, dict] = {
             "card. A trigger uses the `elia-subworker-trigger:` scheme (or a `trigger` "
             "object) and calls EliaTopBar, which routes to Devin or the Bun bridge "
             "following the agent config. The message body stays plain text — for a link "
-            "inside the text or a markdown report, use show_docs."
+            "inside the text or a markdown report, use show_docs.\n"
+            "ANSWERS: pass `answer_file` (absolute JSON path) and every button click is "
+            "written to that file; add `wait_seconds` to block until the click and receive "
+            "the answer in this tool result — that is how the card becomes a real question "
+            "or a permission request. Without answer_file a button is fire-and-forget."
         ),
         "inputSchema": {
             "type": "object",
@@ -321,6 +471,7 @@ TOOLS: dict[str, dict] = {
                 "source": {"type": "string", "description": "Origin chip label, e.g. 'Gilfoyle', 'Deploy'"},
                 "screen": {"type": ["string", "number", "null"], "description": "Display id, index, label, 'primary', or 'focused'. Omit for primary."},
                 "buttons": BUTTONS_SCHEMA,
+                **ANSWER_PROPERTIES,
             },
             "required": ["title"],
         },
@@ -350,7 +501,10 @@ TOOLS: dict[str, dict] = {
             "the Bun bridge, following the agent config) and animates the button. Use it to "
             "make Wael confirm a next action with one click: the prompt must be explicit and "
             "self-contained, because the agent receives exactly that text. Percent-encode the "
-            "prompt (spaces %20, `+` %2B, `)` %29 in Markdown links)."
+            "prompt (spaces %20, `+` %2B, `)` %29 in Markdown links).\n"
+            "ANSWERS: pass `answer_file` (absolute JSON path) and the clicked button is written "
+            "there as JSON; `wait_seconds` blocks this call until the answer and returns it, "
+            "which is the one-call pattern for asking Wael a question or a permission."
         ),
         "inputSchema": {
             "type": "object",
@@ -372,6 +526,7 @@ TOOLS: dict[str, dict] = {
                 "source": {"type": "string", "description": "Origin chip label"},
                 "screen": {"type": ["string", "number", "null"], "description": "Display id, index, label, 'primary', or 'focused'. Omit for primary."},
                 "buttons": BUTTONS_SCHEMA,
+                **ANSWER_PROPERTIES,
             },
             "required": ["title"],
         },
@@ -398,7 +553,9 @@ TOOLS: dict[str, dict] = {
             "a louder confirmation.\n"
             "Utility classes provided by the card: .row .between .grid .grid-2 .grid-3 "
             ".card .kpi .kpi-label .pill .pill.ok|.warn|.bad .bar>.bar i .muted .mono "
-            ".right .center .small. Inline style is allowed for the rest."
+            ".right .center .small. Inline style is allowed for the rest.\n"
+            "ANSWERS: same as show_docs — `answer_file` records the clicked button, "
+            "`wait_seconds` blocks and returns it in the tool result."
         ),
         "inputSchema": {
             "type": "object",
@@ -414,6 +571,7 @@ TOOLS: dict[str, dict] = {
                 "source": {"type": "string", "description": "Origin chip label"},
                 "screen": {"type": ["string", "number", "null"], "description": "Display id, index, label, 'primary', or 'focused'. Omit for primary."},
                 "buttons": BUTTONS_SCHEMA,
+                **ANSWER_PROPERTIES,
             },
             "required": ["title", "html"],
         },
@@ -430,6 +588,23 @@ TOOLS: dict[str, dict] = {
         "description": "Return the display that currently has focus, so a popup can be shown on the right screen.",
         "inputSchema": {"type": "object", "properties": {}},
         "handler": handle_get_focused_screen,
+    },
+    "get_answer": {
+        "name": "get_answer",
+        "description": (
+            "Read the JSON answer a popup wrote to its `answer_file`, or wait for it. Use it "
+            "after a show_* call made with `answer_file` and no `wait_seconds` — the "
+            "non-blocking pattern: show the question, keep working, then poll. Returns the "
+            "answer object (reason 'button' with the clicked label/index/action, or "
+            "'dismissed'/'timeout'/'closed') or 'Pending' when nothing was clicked yet. "
+            "`wait_seconds` blocks up to 300 s for the click."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {**ANSWER_PROPERTIES},
+            "required": ["answer_file"],
+        },
+        "handler": handle_get_answer,
     },
     "dismiss_all_popups": {
         "name": "dismiss_all_popups",
@@ -467,7 +642,7 @@ def main() -> None:
                 "id": msg_id,
                 "result": {
                     "protocolVersion": "2024-11-05",
-                    "serverInfo": {"name": "macos-popup", "version": "1.1.0"},
+                    "serverInfo": {"name": "macos-popup", "version": "2.2.0"},
                     "capabilities": {"tools": {}},
                 },
             })

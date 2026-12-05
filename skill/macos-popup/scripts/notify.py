@@ -11,10 +11,14 @@ Usage:
   notify.py notify  --title T [--message M | --message-file F | --message-stdin]
                     [--level info|success|warning|error] [--duration SECS]
                     [--source LABEL] [--screen SPEC]
+                    [--answer-file PATH [--wait SECS]]
   notify.py docs    --title T [--markdown M | --markdown-file F | --markdown-stdin]
                     [--level ...] [--duration SECS] [--source LABEL] [--screen SPEC]
+                    [--answer-file PATH [--wait SECS]]
   notify.py docs    --title T (--html H | --html-file F | --html-stdin)
                     # same card, sanitized HTML instead of Markdown
+  notify.py answer  --answer-file PATH [--wait SECS]
+                    # read (or wait for) the answer a card wrote
   notify.py screens
   notify.py focused
   notify.py dismiss
@@ -31,6 +35,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -62,6 +67,22 @@ def read_text(path: str | None, inline: str | None, from_stdin: bool, what: str)
     return inline or ""
 
 
+def read_answer(path: str, wait: float = 0.0) -> str | None:
+    """Return the answer JSON as text, polling until it exists or `wait` expires."""
+    p = Path(path).expanduser()
+    deadline = time.monotonic() + max(0.0, wait)
+    while True:
+        try:
+            return json.dumps(json.loads(p.read_text(encoding="utf-8")), ensure_ascii=False, indent=2)
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+        except (json.JSONDecodeError, OSError, UnicodeDecodeError):
+            pass
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.25)
+
+
 def find_mcp_cli() -> str | None:
     found = shutil.which("mcp-cli")
     if found:
@@ -89,11 +110,14 @@ def call_tool(tool: str, args: dict) -> tuple[bool, str]:
     cli = None if forced_http else find_mcp_cli()
     if cli:
         try:
+            # wait_seconds is spent inside the MCP server, so the CLI timeout
+            # must cover it or a long question is killed at 60 s.
+            cli_timeout = 60 + float(args.get("wait_seconds", 0) or 0)
             proc = subprocess.run(
                 [cli, "call", "macos-popup", tool, json.dumps(args, ensure_ascii=False)],
                 capture_output=True,
                 text=True,
-                timeout=60,
+                timeout=cli_timeout,
             )
             # multi-line results (list_screens) must keep every line, only the
             # server's own banner is noise.
@@ -113,6 +137,13 @@ def call_tool(tool: str, args: dict) -> tuple[bool, str]:
     else:
         text = "forced HTTP mode" if forced_http else "mcp-cli not found"
 
+    # get_answer has no daemon route: the answer is the file itself.
+    if tool == "get_answer":
+        answer = read_answer(args["answer_file"], float(args.get("wait_seconds", 0) or 0))
+        if answer is None:
+            return False, f"No answer at {args['answer_file']} yet"
+        return True, answer
+
     # Fallback: talk to the daemon directly.
     try:
         if tool == "show_popup":
@@ -131,7 +162,14 @@ def call_tool(tool: str, args: dict) -> tuple[bool, str]:
         return False, f"{text}; daemon unreachable on {BASE}: {exc}"
 
     if out.get("ok"):
-        return True, "Popup displayed on screen." if tool.startswith("show_") else json.dumps(out, ensure_ascii=False)
+        if not tool.startswith("show_"):
+            return True, json.dumps(out, ensure_ascii=False)
+        text = "Popup displayed on screen."
+        wait = float(args.get("wait_seconds", 0) or 0)
+        if args.get("answer_file") and wait > 0:
+            answer = read_answer(args["answer_file"], wait)
+            text += "\n" + (f"Answer received:\n{answer}" if answer else f"No answer after {wait:g}s")
+        return True, text
     return False, f"{text}; daemon said: {out.get('error')}"
 
 
@@ -147,6 +185,16 @@ def payload(args: argparse.Namespace, mode: str) -> dict:
         data["duration"] = args.duration
     if args.screen:
         data["screen"] = args.screen
+    if args.answer_file:
+        if not (os.path.isabs(os.path.expanduser(args.answer_file))):
+            die("--answer-file must be an absolute path or start with ~/")
+        data["answer_file"] = os.path.abspath(os.path.expanduser(args.answer_file))
+        if args.wait:
+            if args.wait < 0:
+                die("--wait must be positive")
+            data["wait_seconds"] = min(float(args.wait), 300.0)
+    elif args.wait:
+        die("--wait requires --answer-file")
 
     title = (args.title or "").strip()
     if not title:
@@ -182,6 +230,9 @@ def main() -> int:
         p.add_argument("--duration", type=int)
         p.add_argument("--source", default="Elia")
         p.add_argument("--screen")
+        p.add_argument("--answer-file", help="absolute JSON path that receives the clicked button")
+        p.add_argument("--wait", type=float, default=0.0,
+                       help="block up to N seconds for the answer (requires --answer-file)")
         if name == "notify":
             p.add_argument("--message", default="")
             p.add_argument("--message-file")
@@ -194,6 +245,11 @@ def main() -> int:
             p.add_argument("--html-file")
             p.add_argument("--html-stdin", action="store_true")
 
+    answer = sub.add_parser("answer", help="read the answer a card wrote")
+    answer.add_argument("--answer-file", required=True)
+    answer.add_argument("--wait", type=float, default=0.0,
+                        help="block up to N seconds for the answer")
+
     for name in ("screens", "focused", "dismiss", "health"):
         sub.add_parser(name)
 
@@ -203,6 +259,15 @@ def main() -> int:
         ok, text = call_tool("show_popup", payload(args, "notify"))
     elif args.cmd == "docs":
         ok, text = call_tool("show_docs", payload(args, "docs"))
+    elif args.cmd == "answer":
+        if not os.path.isabs(os.path.expanduser(args.answer_file)):
+            die("--answer-file must be an absolute path or start with ~/")
+        if args.wait < 0:
+            die("--wait must be positive")
+        ok, text = call_tool("get_answer", {
+            "answer_file": os.path.abspath(os.path.expanduser(args.answer_file)),
+            "wait_seconds": min(float(args.wait), 300.0),
+        })
     elif args.cmd == "screens":
         ok, text = call_tool("list_screens", {})
     elif args.cmd == "focused":
