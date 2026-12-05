@@ -143,16 +143,32 @@ npm install
 npm run daemon
 ```
 
-## Bundled skill
+## Download the skill
 
-`skill/macos-popup/` is the agent-facing skill that ships with this package: when to fire a
-card, how to choose Markdown vs HTML, the 480 px layout budget, the utility classes, and
-four copy-paste recipes. `skill/macos-popup/references/html-cookbook.md` is the HTML
+The agent-facing skill is published in this repo, so it can be used without the npm
+package:
+
+- folder — https://github.com/vakandi/mcp-macos-popup/tree/main/skill/macos-popup
+- single file — https://raw.githubusercontent.com/vakandi/mcp-macos-popup/main/skill/macos-popup/SKILL.md
+- archive — https://github.com/vakandi/mcp-macos-popup/archive/refs/tags/v2.2.0.tar.gz
+
+It explains when to fire a card, how to choose Markdown vs HTML, the 480 px layout budget,
+the utility classes, and four copy-paste recipes. `references/html-cookbook.md` is the HTML
 cookbook; `references/markdown-cookbook.md` covers the Markdown cards.
 
+Install it for OpenCode:
+
 ```bash
-cp -R skill/macos-popup ~/.config/opencode/skills/macos-popup
+# from this checkout
+cp -R skill/macos-popup ~/.opencode/skills/macos-popup
+
+# or from the npm package
+npm install -g mcp-macos-popup
+cp -R "$(npm root -g)/mcp-macos-popup/skill/macos-popup" ~/.opencode/skills/macos-popup
 ```
+
+Use `~/.config/opencode/skills/macos-popup` instead if your OpenCode install keeps global
+skills there.
 
 `scripts/notify.py` takes the text as a file or on stdin, so apostrophes and newlines never
 reach a shell, and it falls back to the daemon's HTTP endpoint when `mcp-cli` is absent —
