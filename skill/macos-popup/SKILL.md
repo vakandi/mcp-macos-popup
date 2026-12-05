@@ -1,7 +1,7 @@
 ---
 name: macos-popup
 description: >-
-  Show a native macOS popup on Wael's screen through the macos-popup MCP — a short notification card (show_popup), a Markdown report (show_docs), or a sanitized HTML dashboard (show_html) for KPI tiles, badges, event lists and status boards — and manage what is on screen (list_screens, get_focused_screen, dismiss_all_popups). Use this whenever a task finishes, a long build or deploy lands, a job needs to surface a result, an error needs eyes now, a report should be readable without hunting the chat, or a popup must be aimed at a specific monitor. Trigger on "notify me", "popup", "affiche un popup", "mets un popup", "préviens-moi quand c'est fini", "montre-moi le rapport à l'écran", "affiche ça", "ping me when done", or any moment the result matters more on his display than in the transcript — even when he never names the skill or the MCP. Cards can carry `elia-subworker-trigger:` links and buttons that send a prompt to a named subworker on click (Devin or opencode, following the agent config), so Wael confirms the next action without typing in the chat. A card can also carry an `answer_file`: the clicked button (or dismissal/timeout) is written as JSON, and `wait_seconds` or the `get_answer` tool returns that click to the agent — the pattern for asking a question, offering choices, or requesting permission. Also use it when it is loaded alongside another skill with no explicit request: that is the signal to keep the user informed on screen as that run progresses.
+  Show a native macOS popup on Wael's screen through the macos-popup MCP — a short notification card (show_popup), a Markdown report (show_docs), or a sanitized HTML dashboard (show_html) for KPI tiles, badges, event lists and status boards — and manage what is on screen (list_screens, get_focused_screen, dismiss_all_popups). Use this whenever a task finishes, a long build or deploy lands, a job needs to surface a result, an error needs eyes now, a report should be readable without hunting the chat, or a popup must be aimed at a specific monitor. Trigger on "notify me", "popup", "affiche un popup", "mets un popup", "préviens-moi quand c'est fini", "montre-moi le rapport à l'écran", "affiche ça", "ping me when done", or any moment the result matters more on his display than in the transcript — even when he never names the skill or the MCP. Cards can carry `elia-subworker-trigger:` links and buttons that send a prompt to a named subworker on click (Devin or opencode, following the agent config), so Wael confirms the next action without typing in the chat. A card can also carry an `answer_file` plus buttons: the clicked button (or dismissal/timeout) is written as JSON, and with at least one button the `show_*` call blocks by default until it is answered or the card times out, returning the click to the agent — the one-call pattern for asking a question, offering choices, or requesting permission. Without a button the call returns immediately so the agent keeps working; `get_answer` reads the file later if the card was shown with `wait_seconds: 0`. Also use it when it is loaded alongside another skill with no explicit request: that is the signal to keep the user informed on screen as that run progresses.
 compatibility: mcp-cli with the macos-popup server registered (already set up at /Users/vakandi/.config/mcp/mcp_servers.json); python3 for the helper script; no network, no credentials.
 ---
 
@@ -164,9 +164,13 @@ another confirmation — the click is the confirmation.
 ## Answers — ask a question and read the click
 
 A normal card is one-way. When the agent actually needs an answer — a choice between
-options, a yes/no, a permission — pass `answer_file`. The daemon clears that path when the
-card appears, then writes it **atomically, exactly once**: the clicked button, or a
-dismissal/timeout with no button.
+options, a yes/no, a permission — pass `answer_file` **and at least one real button**. The
+daemon clears that path when the card appears, then writes it **atomically, exactly once**:
+the clicked button, or a dismissal/timeout with no button. **With a button**, the `show_*`
+call **blocks by default**: omit `wait_seconds` and it waits for the card's duration, so one
+call returns the answer or the timeout. Never call show, then poll with shell commands.
+**Without a button there is nothing to answer**, so the call returns immediately — even if
+`answer_file` was passed — and the agent continues instead of waiting for a dismissal.
 
 ```json
 {"title":"Deploy v1.4.2?","message":"Staging is green. Ship it?","level":"warning",
@@ -192,13 +196,19 @@ The file is JSON:
   `value` you gave), `trigger`, `style`.
 - `answered_at` — ISO timestamp, written by the daemon.
 
-Two ways to read it:
+The default is one blocking call:
 
-- **Blocking** — `wait_seconds` on the `show_*` call (0–300). The tool call stays open and
-  returns the parsed answer in its result; if the time runs out it says so and the card may
-  still be open.
-- **Polling** — call `get_answer` later with the same `answer_file`; add `wait_seconds`
-  there to wait on that call.
+- **Omit `wait_seconds`** — when the card has at least one button, the `show_*` call waits
+  for the card's `duration` (+2 s grace) and returns the parsed answer. A 30 s docs card
+  blocks 30 s, a 6 s popup blocks 6 s.
+- **`wait_seconds: 120`** — sets the card's lifetime when `duration` is omitted, so the
+  question stays on screen 120 s and the call waits 122 s. With `duration` present, the
+  card's duration wins: the call waits `duration` + 2 s, never longer. To keep a card up
+  longer, raise `duration`, not `wait_seconds`.
+- **`wait_seconds: 0`** — explicit fire-and-forget: return immediately with the answer
+  path, then read it later with `get_answer`. This is the only case that needs polling.
+- **No button** — the call returns immediately and `wait_seconds` is ignored; the card is a
+  notification, not a question.
 
 ```bash
 mcp-cli call macos-popup get_answer '{"answer_file":"/tmp/answer-deploy.json","wait_seconds":30}'
@@ -211,7 +221,7 @@ Rules that make it reliable:
 - **dismiss, timeout and close are a "no"** — never treat a missing button as consent; check
   `reason` and `button.value`
 - **only real buttons are recorded** — an `<a href>` link inside the body is navigation, not
-  an answer; put choices in `buttons`
+  an answer; put choices in `buttons` (or a `buttons` fence in a Markdown docs card)
 - **the answer is written before the action runs** — a slow trigger or a browser opening
   cannot swallow it
 - `answer_file` must be absolute or start with `~/`; the parent directory is created
@@ -225,7 +235,10 @@ does not fail — it just loses its meaning.
 `duration` is seconds on screen, clamped by the daemon to **3–300**. Defaults differ:
 8 for `show_popup`, 30 for `show_docs`. Use 6–10 for a notification, 30–90 for a
 report someone must actually read. `300` is for "he must not miss it"; past that the
-card is furniture.
+card is furniture. On a card with `answer_file` and at least one button, `duration` is also
+the blocking call's timeout; a positive `wait_seconds` with no `duration` becomes the
+duration, so the card and the call never disagree. Without a button, `duration` only
+controls how long the card stays on screen.
 
 `source` is the little chip on the card, and default is `Elia`. Put the agent or the
 job there (`Build`, `Deploy`, `CI`, `Release`) — Wael reads the chip first to know
@@ -263,9 +276,10 @@ scripts/notify.py docs --title "Server health" --markdown-file /tmp/report.md --
 # HTML card from a file — the layout recipes in references/html-cookbook.md
 scripts/notify.py docs --title "Build · 30 nov" --html-file /tmp/card.html --level info --source CI --duration 90
 
-# ask a question and block until the click
+# ask a question and block until the click (a button is required)
 scripts/notify.py notify --title "Deploy v1.4.2?" --message "Approve or dismiss" \
-  --answer-file /tmp/answer-deploy.json --wait 120
+  --answer-file /tmp/answer-deploy.json --duration 60 \
+  --button "Ship | dismiss | primary" --button "Not yet"
 
 # read the answer later
 scripts/notify.py answer --answer-file /tmp/answer-deploy.json
@@ -550,9 +564,9 @@ What makes these cards status and not noise:
 
 The card is one-way by default. If the run needs a decision, either put the next action on
 a `elia-subworker-trigger:` button (the agent receives the prompt and the run continues
-without a chat round-trip), or ask the question with `answer_file` and read the chosen
-button. Anything that cannot be expressed as a prompt or a fixed set of choices still
-stops for the answer in the chat.
+without a chat round-trip), or ask the question with `answer_file` and its buttons and read
+the chosen one. Anything that cannot be expressed as a prompt or a fixed set of choices
+still stops for the answer in the chat.
 
 ## Do not turn the screen into noise
 

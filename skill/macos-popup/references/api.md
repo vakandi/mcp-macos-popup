@@ -31,11 +31,16 @@ direct HTTP call; the default is 5789.
 - `duration` — seconds, default 8, clamped to 3–300.
 - `source` — chip label, default `Elia`.
 - `screen` — display id / index / label / `primary` / `focused`; default primary.
-- `answer_file` — absolute JSON path (or `~/...`). The daemon clears it when the card
-  appears, then writes it atomically exactly once: the clicked button, or `reason:
-  dismissed / timeout / closed`. Use a fresh path per question.
-- `wait_seconds` — requires `answer_file`; blocks the call 0–300 s and returns the parsed
-  answer in the tool result (0 = return immediately).
+- `answer_file` — absolute JSON path (or `~/...`). Pair it with at least one real button.
+  The daemon clears it when the card appears, then writes it atomically exactly once: the
+  clicked button, or `reason: dismissed / timeout / closed`. Without a button the call
+  returns immediately and only a dismissal/timeout can ever be written. Use a fresh path
+  per question.
+- `wait_seconds` — requires `answer_file` **and at least one real button**. With a button,
+  the call blocks by default: omit it and the wait follows `duration` (+2 s grace). A
+  positive value sets the card's lifetime only when `duration` is omitted; with `duration`
+  present, `duration` wins and the wait is `duration` + 2 s. `0` returns immediately.
+  Without a button the call always returns immediately. Max 300.
 
 Card width 380 px. Long messages are clipped by the card, so the conclusion belongs
 in the first sentence.
@@ -115,7 +120,8 @@ paragraph never guarantees.
   a copy flashes `✓` for 1.2 s, a dismiss closes the card.
 - Without `answer_file` a button returns nothing to the agent. With one, every click (and
   dismiss/timeout/close) is written to that JSON file; `wait_seconds` or `get_answer`
-  returns it. See **Answers** below.
+  returns it. `answer_file` alone, with no button, produces no answer and does not block.
+  See **Answers** below.
 
 ## Answers (answer_file / wait_seconds)
 
@@ -141,14 +147,26 @@ Payload:
   answer.
 - Dismiss/timeout/close mean **no button was chosen** — never read them as consent.
 
-Two reads:
+Reads:
 
-- `wait_seconds` on the `show_*` call — blocks up to 300 s and appends the parsed answer to
-  the tool result; on expiry it says no answer arrived and the card may still be open.
+- **Default** — `show_popup` / `show_docs` / `show_html` with `answer_file` **and at least
+  one button** block until the card resolves, then append the parsed answer to the tool
+  result. The wait is the card's `duration` (+2 s grace), so the card timeout is the call
+  timeout. One call, no polling.
+- **No button** — the call returns immediately, even with `answer_file`; nothing but a
+  dismissal or timeout could be written, so the agent keeps working.
+- `wait_seconds` positive — sets the timeout. With no `duration`, it also sets the card's
+  lifetime, so `wait_seconds: 120` gives a 120 s question. With an explicit `duration`, the
+  card wins; the call waits for it. An explicit positive value never returns before the
+  card can time out.
+- `wait_seconds: 0` — explicit fire-and-forget: return immediately with the answer path.
 - `get_answer` — `{"answer_file": "...", "wait_seconds": 0}` returns the existing answer or
   says it is missing; a positive `wait_seconds` polls up to 300 s.
 
 `answer_file` must be absolute or start with `~/`; `wait_seconds` without it is an error.
+`duration` is clamped to 3–300 by the daemon; the server uses the same clamp to compute the
+blocking wait. Only a real button (`buttons` parameter, or a fenced `buttons` block in a
+Markdown docs card) counts; an `<a href>` in an HTML body does not.
 
 ## list_screens
 

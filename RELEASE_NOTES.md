@@ -1,3 +1,44 @@
+# v2.2.1 — Block only when a button can answer
+
+Released 2026-12-05.
+
+## Highlights
+
+- **The wait is now tied to the answering surface.** `show_popup`, `show_docs` and
+  `show_html` block by default only when the card carries `answer_file` **and at least one
+  real button**. The call waits for the card's `duration` (+2 s grace) and returns the
+  clicked answer or the timeout.
+- **No button, no wait.** A notification card — even with `answer_file` or an explicit
+  `wait_seconds` — returns immediately. There is no user answer to collect, so the agent
+  keeps working instead of sleeping until a dismissal or timeout.
+- **One timeout.** The card's `duration` is the call's timeout. A positive `wait_seconds`
+  with no `duration` becomes the card's lifetime; with both, `duration` wins.
+  `wait_seconds: 0` stays fire-and-forget.
+- **Every real button counts.** An explicit `buttons` entry on any card, or a fenced
+  `` ```buttons `` block in a Markdown `show_docs`, makes the card interactive. An `<a
+  href>` in an HTML body does not — it is navigation, not an answer.
+- **`notify.py` follows the same rule.** New repeatable `--button "Label | target | style"`
+  flag; `--wait` is omitted by default so the server's duration-based wait applies, and
+  `--wait 0` still returns immediately. The HTTP fallback uses the same effective wait.
+
+## Behaviour
+
+- `answer_file` alone, without a button, only records `dismissed` / `timeout` / `closed`;
+  it does not make the call wait.
+- The server and `notify.py` compute the same effective wait, so a CLI timeout cannot kill
+  a question the MCP server is still waiting on.
+- `duration` is clamped to 3–300 by the daemon; the server uses the same clamp.
+
+## Upgrade
+
+`npm install -g mcp-macos-popup@2.2.1`
+
+## Files
+
+- `server.py` — `_has_answer_buttons`, button-aware `_timing`, updated tool descriptions.
+- `skill/macos-popup/` — SKILL, API reference and `notify.py` aligned with the new rule.
+- `README.md`, `RELEASE_NOTES.md` — documentation.
+
 # v2.2.0 — Answers from cards
 
 Released 2026-12-05.

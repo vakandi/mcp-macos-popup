@@ -11,9 +11,11 @@ Usage:
   notify.py notify  --title T [--message M | --message-file F | --message-stdin]
                     [--level info|success|warning|error] [--duration SECS]
                     [--source LABEL] [--screen SPEC]
+                    [--button "LABEL|TARGET|STYLE" ...]
                     [--answer-file PATH [--wait SECS]]
   notify.py docs    --title T [--markdown M | --markdown-file F | --markdown-stdin]
                     [--level ...] [--duration SECS] [--source LABEL] [--screen SPEC]
+                    [--button "LABEL|TARGET|STYLE" ...]
                     [--answer-file PATH [--wait SECS]]
   notify.py docs    --title T (--html H | --html-file F | --html-stdin)
                     # same card, sanitized HTML instead of Markdown
@@ -24,6 +26,10 @@ Usage:
   notify.py dismiss
   notify.py health
 
+With --answer-file and at least one --button, the show_* call blocks for the card
+duration unless --wait is given. No button means no answer to wait for: the call
+returns immediately, even with --answer-file.
+
 Exit code 0 only when the daemon accepted the popup.
 """
 
@@ -32,6 +38,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -44,6 +51,9 @@ PORT = int(os.environ.get("POPUP_PORT", "5789"))
 BASE = f"http://127.0.0.1:{PORT}"
 LEVELS = ("info", "success", "warning", "error")
 TOOL_NOTE_PREFIX = "[macos-popup]"
+BUTTON_FENCE_RE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})[ \t]*buttons[ \t]*$", re.MULTILINE)
+ANSWER_GRACE = 2.0
+MAX_WAIT = 300.0
 
 
 def log(msg: str) -> None:
@@ -83,6 +93,56 @@ def read_answer(path: str, wait: float = 0.0) -> str | None:
         time.sleep(0.25)
 
 
+def has_answer_buttons(args: dict, tool: str) -> bool:
+    """True when the card carries a real button that can produce an answer.
+
+    Mirrors the server: explicit `buttons` on any card, or a fenced ```buttons
+    block in a Markdown docs card. HTML mode has no button element.
+    """
+    raw = args.get("buttons")
+    if isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, str) and item.split("|", 1)[0].strip():
+                return True
+            if isinstance(item, dict) and str(item.get("label", "")).strip():
+                return True
+    if tool == "show_docs" and args.get("format") != "html":
+        return bool(BUTTON_FENCE_RE.search(str(args.get("markdown") or "")))
+    return False
+
+
+def effective_wait(args: dict, tool: str) -> float:
+    """Blocking seconds for a show_* call, or 0 when there is nothing to answer.
+
+    No button -> no wait, even with an answer_file: only dismissal/timeout could
+    be written, so the agent should keep working. With a button, the default is
+    the card duration (+2 s grace); `wait_seconds: 0` opts out, and a positive
+    wait with no `duration` becomes the card duration.
+    """
+    if not args.get("answer_file") or not has_answer_buttons(args, tool):
+        return 0.0
+    raw = args.get("wait_seconds")
+    wait_given = raw is not None and str(raw).strip() != ""
+    try:
+        wait_value = float(raw or 0)
+    except (TypeError, ValueError):
+        wait_value = 0.0
+    wait_value = max(0.0, min(wait_value, MAX_WAIT))
+    if wait_given and wait_value <= 0:
+        return 0.0
+
+    default_duration = 30.0 if tool == "show_docs" else 8.0
+    if wait_given and wait_value > 0 and args.get("duration") in (None, ""):
+        duration = max(3.0, min(wait_value, MAX_WAIT))
+    else:
+        try:
+            duration = float(args.get("duration") or default_duration)
+        except (TypeError, ValueError):
+            duration = default_duration
+        duration = max(3.0, min(duration, 300.0))
+    return min(duration + ANSWER_GRACE, MAX_WAIT)
+
+
 def find_mcp_cli() -> str | None:
     found = shutil.which("mcp-cli")
     if found:
@@ -110,9 +170,13 @@ def call_tool(tool: str, args: dict) -> tuple[bool, str]:
     cli = None if forced_http else find_mcp_cli()
     if cli:
         try:
-            # wait_seconds is spent inside the MCP server, so the CLI timeout
-            # must cover it or a long question is killed at 60 s.
-            cli_timeout = 60 + float(args.get("wait_seconds", 0) or 0)
+            # The wait is spent inside the MCP server, so the CLI timeout must
+            # cover it or a long question is killed at 60 s. get_answer uses its
+            # explicit wait; show_* uses the same effective wait as the server.
+            if tool == "get_answer":
+                cli_timeout = 60 + float(args.get("wait_seconds", 0) or 0)
+            else:
+                cli_timeout = 60 + effective_wait(args, tool)
             proc = subprocess.run(
                 [cli, "call", "macos-popup", tool, json.dumps(args, ensure_ascii=False)],
                 capture_output=True,
@@ -165,7 +229,7 @@ def call_tool(tool: str, args: dict) -> tuple[bool, str]:
         if not tool.startswith("show_"):
             return True, json.dumps(out, ensure_ascii=False)
         text = "Popup displayed on screen."
-        wait = float(args.get("wait_seconds", 0) or 0)
+        wait = effective_wait(args, tool)
         if args.get("answer_file") and wait > 0:
             answer = read_answer(args["answer_file"], wait)
             text += "\n" + (f"Answer received:\n{answer}" if answer else f"No answer after {wait:g}s")
@@ -185,15 +249,17 @@ def payload(args: argparse.Namespace, mode: str) -> dict:
         data["duration"] = args.duration
     if args.screen:
         data["screen"] = args.screen
+    if args.button:
+        data["buttons"] = list(args.button)
     if args.answer_file:
         if not (os.path.isabs(os.path.expanduser(args.answer_file))):
             die("--answer-file must be an absolute path or start with ~/")
         data["answer_file"] = os.path.abspath(os.path.expanduser(args.answer_file))
-        if args.wait:
+        if args.wait is not None:
             if args.wait < 0:
                 die("--wait must be positive")
             data["wait_seconds"] = min(float(args.wait), 300.0)
-    elif args.wait:
+    elif args.wait is not None:
         die("--wait requires --answer-file")
 
     title = (args.title or "").strip()
@@ -231,8 +297,10 @@ def main() -> int:
         p.add_argument("--source", default="Elia")
         p.add_argument("--screen")
         p.add_argument("--answer-file", help="absolute JSON path that receives the clicked button")
-        p.add_argument("--wait", type=float, default=0.0,
-                       help="block up to N seconds for the answer (requires --answer-file)")
+        p.add_argument("--button", action="append", default=[], metavar="LABEL|TARGET|STYLE",
+                       help="repeatable action button; TARGET is https://, copy:..., elia-subworker-trigger:..., or dismiss (default). STYLE is primary/secondary/danger")
+        p.add_argument("--wait", type=float, default=None,
+                       help="card lifetime / wait target in seconds (min 3, call waits +2s grace); omit to use duration; 0 returns immediately (requires --answer-file)")
         if name == "notify":
             p.add_argument("--message", default="")
             p.add_argument("--message-file")

@@ -72,10 +72,18 @@ mcp-cli call macos-popup show_html '{"title":"Build","html":"<div class=\"row be
 
 ## Answers (`answer_file`)
 
-A card can ask a question: pass `answer_file` (absolute path or `~/...`) and the daemon
-clears that file when the card appears, then writes it **atomically exactly once** — the
-clicked button, or `reason: dismissed / timeout / closed`. Add `wait_seconds` to block the
-`show_*` call and receive the answer in its result, or read it later with `get_answer`.
+A card can ask a question: pass `answer_file` (absolute path or `~/...`) **and at least one
+real button**. The daemon clears that file when the card appears, then writes it
+**atomically exactly once** — the clicked button, or `reason: dismissed / timeout /
+closed`. With a button, the `show_*` call blocks by default and returns the answer in its
+result: one call, no polling. The wait follows the card's `duration`; `wait_seconds` sets
+the card's lifetime only when `duration` is omitted. With both, `duration` wins and the wait
+is `duration + 2 s`. Pass `wait_seconds: 0` for fire-and-forget, or read it later with
+`get_answer`.
+
+Without a button there is nothing to answer: the call returns immediately even if
+`answer_file` was passed, so the agent keeps working instead of waiting for a dismissal or
+timeout.
 
 ```bash
 mcp-cli call macos-popup show_docs '{"title":"Deploy v1.4.2?","markdown":"Staging is green.","answer_file":"/tmp/answer-deploy.json","wait_seconds":120,"buttons":[{"label":"Ship","action":"dismiss","value":"yes","style":"primary"},{"label":"Not yet","action":"dismiss","value":"no"}]}'
@@ -86,6 +94,12 @@ The file carries `reason` (`button`, `dismissed`, `timeout`, `closed`), `answere
 `button` = `{index, label, action, value, trigger, style}` or `null`. Only real `buttons`
 are recorded; an `<a href>` link is navigation, not an answer. Use a fresh path per
 question — dismiss, timeout and close mean no button was chosen.
+
+The blocking default is the point: with a button and no `wait_seconds`, the call waits for
+`duration + 2 s`, so a question card cannot turn into a shell-polling loop. A positive
+`wait_seconds` with no `duration` becomes the card's duration, so `wait_seconds: 120` gives
+a 120 s question. With `duration` present, `duration` wins and the call never outlives the
+card. No button means no wait, whatever `wait_seconds` says.
 
 ## Card layout
 
@@ -150,7 +164,7 @@ package:
 
 - folder — https://github.com/vakandi/mcp-macos-popup/tree/main/skill/macos-popup
 - single file — https://raw.githubusercontent.com/vakandi/mcp-macos-popup/main/skill/macos-popup/SKILL.md
-- archive — https://github.com/vakandi/mcp-macos-popup/archive/refs/tags/v2.2.0.tar.gz
+- archive — https://github.com/vakandi/mcp-macos-popup/archive/refs/tags/v2.2.1.tar.gz
 
 It explains when to fire a card, how to choose Markdown vs HTML, the 480 px layout budget,
 the utility classes, and four copy-paste recipes. `references/html-cookbook.md` is the HTML

@@ -12,6 +12,7 @@ Architecture:
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -86,32 +87,42 @@ def _buttons(args: dict) -> list | None:
 
 # ─── Answer files ───────────────────────────────────────────────────────────
 #
-# A card that carries `answer_file` leaves one JSON object on disk when it is
-# resolved: the clicked button, or reason "dismissed" / "timeout" / "closed".
-# `wait_seconds` turns the show_* call itself into a question: it blocks until
-# the file appears, then returns the answer in the tool result. `get_answer`
-# reads (or waits on) the same file later, for the non-blocking pattern.
+# A card that carries `answer_file` AND at least one real button is a question:
+# it leaves one JSON object on disk when resolved (the clicked button, or reason
+# "dismissed" / "timeout" / "closed"), and the show_* call blocks by default
+# until that file appears, then returns it in the tool result. Without a button
+# there is nothing to answer: the call returns immediately and the agent keeps
+# working. `get_answer` reads the same file later for the opt-out path.
 
 MAX_WAIT_SECONDS = 300.0
+ANSWER_GRACE = 2.0
 ANSWER_POLL_INTERVAL = 0.25
+BUTTON_FENCE_RE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})[ \t]*buttons[ \t]*$", re.MULTILINE)
 
 ANSWER_PROPERTIES = {
     "answer_file": {
         "type": "string",
         "description": (
-            "Absolute path (or ~/...) of a JSON file that receives the answer. The daemon "
-            "clears the file when the card appears, then writes it atomically exactly once: "
-            "on a button click (reason 'button' with index/label/action/value/trigger/style), "
-            "on dismissal ('dismissed'), on duration expiry ('timeout'), or on an unexpected "
-            "window close ('closed'). Use a fresh path per question."
+            "Absolute path (or ~/...) of a JSON file that receives the answer. Pair it with "
+            "at least one real button: the daemon clears the file when the card appears, then "
+            "writes it atomically exactly once on a button click (reason 'button' with "
+            "index/label/action/value/trigger/style), on dismissal ('dismissed'), on duration "
+            "expiry ('timeout'), or on an unexpected window close ('closed'). Without a button "
+            "the call returns immediately and only a dismissal/timeout can ever be written. "
+            "Use a fresh path per question."
         ),
     },
     "wait_seconds": {
         "type": "number",
         "description": (
-            "Requires answer_file. Block the call until the answer is written or this many "
-            "seconds pass (0-300, default 0 = return immediately). With a positive value the "
-            "tool result carries the clicked answer, turning the card into a real question."
+            "Requires answer_file and at least one real button. With a button, the call "
+            "blocks by default: omit it and the wait follows the card's duration, so one call "
+            "returns the clicked answer or the timeout. Pass 0 to return immediately; a "
+            "positive value sets the card's lifetime only when `duration` is omitted. With "
+            "`duration` present, `duration` wins and the wait is `duration` + 2 s. Without a "
+            "button the call always returns immediately, because "
+            "there is no answer to wait for. On get_answer, 0 checks now and a positive value "
+            "blocks up to that many seconds."
         ),
     },
 }
@@ -140,6 +151,70 @@ def _wait_seconds(args: dict[str, Any]) -> float:
     except (TypeError, ValueError):
         value = 0.0
     return max(0.0, min(value, MAX_WAIT_SECONDS))
+
+
+def _duration(args: dict[str, Any], default: float) -> float:
+    """Resolve the card duration with the same 3–300 clamp as the daemon."""
+    raw = args.get("duration", default)
+    if raw is None or str(raw).strip() == "":
+        raw = default
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        value = default
+    return max(3.0, min(value, 300.0))
+
+
+def _has_answer_buttons(args: dict[str, Any], body: str = "") -> bool:
+    """True when the card carries at least one real, labelled button.
+
+    `show_docs` also renders a fenced ```buttons block into real buttons, so that
+    fence counts for the blocking decision even without the `buttons` parameter.
+    """
+    raw = _buttons(args) or []
+    for item in raw:
+        if isinstance(item, str):
+            if item.split("|", 1)[0].strip():
+                return True
+        elif isinstance(item, dict):
+            if str(item.get("label", "")).strip():
+                return True
+    return bool(BUTTON_FENCE_RE.search(body or ""))
+
+
+def _timing(
+    args: dict[str, Any],
+    default_duration: float,
+    answer_file: str | None,
+    has_buttons: bool,
+) -> tuple[float, float]:
+    """Return (duration, wait_seconds) for a card.
+
+    Only a card with an answer file AND a button is a question. Then the call
+    blocks by default until the card's own timeout writes the answer: the card
+    lives `duration`, the call waits `duration + grace`. `wait_seconds` can set
+    the duration when `duration` is omitted; an explicit `wait_seconds: 0` keeps
+    fire-and-forget mode.
+
+    No button means nothing to answer. The call returns immediately even if an
+    answer file was supplied, so the agent continues its work instead of waiting
+    for a dismissal/timeout that carries no user answer.
+    """
+    wait_given = args.get("wait_seconds") is not None and str(args.get("wait_seconds")).strip() != ""
+    wait_value = _wait_seconds(args)
+    duration_given = args.get("duration") is not None and str(args.get("duration")).strip() != ""
+    interactive = bool(answer_file and has_buttons)
+
+    if interactive and wait_given and wait_value > 0 and not duration_given:
+        duration = max(3.0, min(wait_value, MAX_WAIT_SECONDS))
+    else:
+        duration = _duration(args, default_duration)
+
+    if not interactive:
+        return duration, 0.0
+    if wait_given and wait_value <= 0:
+        return duration, 0.0
+    return duration, min(duration + ANSWER_GRACE, MAX_WAIT_SECONDS)
 
 
 def _read_answer(path: str) -> dict | None:
@@ -285,7 +360,6 @@ def handle_show_popup(args: dict[str, Any]) -> dict:
     title = str(args.get("title", "")).strip()
     message = str(args.get("message", ""))
     level = args.get("level", "info")
-    duration = args.get("duration", 8)
     source = str(args.get("source", "Elia"))
     screen = args.get("screen")
 
@@ -297,9 +371,9 @@ def handle_show_popup(args: dict[str, Any]) -> dict:
     answer_file, answer_error = _answer_file(args)
     if answer_error:
         return {"content": [{"type": "text", "text": answer_error}], "isError": True}
-    wait_seconds = _wait_seconds(args)
-    if wait_seconds > 0 and not answer_file:
+    if _wait_seconds(args) > 0 and not answer_file:
         return {"content": [{"type": "text", "text": "Error: wait_seconds requires answer_file"}], "isError": True}
+    duration, wait_seconds = _timing(args, 8, answer_file, _has_answer_buttons(args))
 
     result = _deliver("/popup", {
         "mode": "notify",
@@ -324,7 +398,6 @@ def handle_show_docs(args: dict[str, Any]) -> dict:
     if fmt_error:
         return {"content": [{"type": "text", "text": fmt_error}], "isError": True}
     level = args.get("level", "info")
-    duration = args.get("duration", 30)
     source = str(args.get("source", "Elia"))
     screen = args.get("screen")
 
@@ -336,9 +409,11 @@ def handle_show_docs(args: dict[str, Any]) -> dict:
     answer_file, answer_error = _answer_file(args)
     if answer_error:
         return {"content": [{"type": "text", "text": answer_error}], "isError": True}
-    wait_seconds = _wait_seconds(args)
-    if wait_seconds > 0 and not answer_file:
+    if _wait_seconds(args) > 0 and not answer_file:
         return {"content": [{"type": "text", "text": "Error: wait_seconds requires answer_file"}], "isError": True}
+    duration, wait_seconds = _timing(
+        args, 30, answer_file, _has_answer_buttons(args, body if fmt == "markdown" else "")
+    )
 
     result = _deliver("/popup", {
         "mode": "docs",
@@ -452,10 +527,14 @@ TOOLS: dict[str, dict] = {
             "object) and calls EliaTopBar, which routes to Devin or the Bun bridge "
             "following the agent config. The message body stays plain text — for a link "
             "inside the text or a markdown report, use show_docs.\n"
-            "ANSWERS: pass `answer_file` (absolute JSON path) and every button click is "
-            "written to that file; add `wait_seconds` to block until the click and receive "
-            "the answer in this tool result — that is how the card becomes a real question "
-            "or a permission request. Without answer_file a button is fire-and-forget."
+            "ANSWERS: pass `answer_file` (absolute JSON path) together with at least one "
+            "button and every click is written to that file. With a button, the call blocks "
+            "by default until the card is answered or its duration expires, and returns the "
+            "answer in the tool result — one call, no polling, that is how the card becomes "
+            "a real question or a permission request. `wait_seconds` sets the timeout and, "
+            "when `duration` is omitted, the card lifetime; `wait_seconds: 0` returns "
+            "immediately. Without a button, answer_file is pointless for a decision and the "
+            "call returns immediately so the agent keeps working."
         ),
         "inputSchema": {
             "type": "object",
@@ -502,9 +581,13 @@ TOOLS: dict[str, dict] = {
             "make Wael confirm a next action with one click: the prompt must be explicit and "
             "self-contained, because the agent receives exactly that text. Percent-encode the "
             "prompt (spaces %20, `+` %2B, `)` %29 in Markdown links).\n"
-            "ANSWERS: pass `answer_file` (absolute JSON path) and the clicked button is written "
-            "there as JSON; `wait_seconds` blocks this call until the answer and returns it, "
-            "which is the one-call pattern for asking Wael a question or a permission."
+            "ANSWERS: pass `answer_file` (absolute JSON path) with at least one button (the "
+            "`buttons` parameter or a ```buttons fence in the Markdown) and the clicked button "
+            "is written there as JSON. With a button, the call blocks by default until the "
+            "answer or the card's duration expires and returns it — the one-call pattern for "
+            "asking Wael a question or a permission. `wait_seconds` sets the timeout and, when "
+            "`duration` is omitted, the card lifetime; `wait_seconds: 0` returns immediately. "
+            "Without a button the call returns immediately: no answer could arrive."
         ),
         "inputSchema": {
             "type": "object",
@@ -554,8 +637,10 @@ TOOLS: dict[str, dict] = {
             "Utility classes provided by the card: .row .between .grid .grid-2 .grid-3 "
             ".card .kpi .kpi-label .pill .pill.ok|.warn|.bad .bar>.bar i .muted .mono "
             ".right .center .small. Inline style is allowed for the rest.\n"
-            "ANSWERS: same as show_docs — `answer_file` records the clicked button, "
-            "`wait_seconds` blocks and returns it in the tool result."
+            "ANSWERS: same as show_docs — `answer_file` plus at least one button records the "
+            "click, and the call blocks by default until the answer or the card timeout, "
+            "returning it in the tool result. `wait_seconds` sets the timeout; 0 returns "
+            "immediately. No button: the call returns immediately."
         ),
         "inputSchema": {
             "type": "object",
@@ -593,11 +678,11 @@ TOOLS: dict[str, dict] = {
         "name": "get_answer",
         "description": (
             "Read the JSON answer a popup wrote to its `answer_file`, or wait for it. Use it "
-            "after a show_* call made with `answer_file` and no `wait_seconds` — the "
-            "non-blocking pattern: show the question, keep working, then poll. Returns the "
+            "when a show_* call was made with `wait_seconds: 0` (fire-and-forget) and the "
+            "answer is needed later, or to recover an answer after a restart. Returns the "
             "answer object (reason 'button' with the clicked label/index/action, or "
             "'dismissed'/'timeout'/'closed') or 'Pending' when nothing was clicked yet. "
-            "`wait_seconds` blocks up to 300 s for the click."
+            "`wait_seconds` blocks up to 300 s for the click; omit it for a quick check."
         ),
         "inputSchema": {
             "type": "object",
@@ -642,7 +727,7 @@ def main() -> None:
                 "id": msg_id,
                 "result": {
                     "protocolVersion": "2024-11-05",
-                    "serverInfo": {"name": "macos-popup", "version": "2.2.0"},
+                    "serverInfo": {"name": "macos-popup", "version": "2.2.1"},
                     "capabilities": {"tools": {}},
                 },
             })
