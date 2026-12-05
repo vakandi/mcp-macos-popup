@@ -39,6 +39,21 @@ Released 2026-12-05.
 - `server.py` — `answer_file` / `wait_seconds` on the three card tools, `get_answer`.
 - `README.md`, `RELEASE_NOTES.md`, `skill/macos-popup/` — documentation.
 
+## Skill
+
+The agent-facing skill is published in this repo and ships in the npm package:
+
+- folder — https://github.com/vakandi/mcp-macos-popup/tree/main/skill/macos-popup
+- single file — https://raw.githubusercontent.com/vakandi/mcp-macos-popup/main/skill/macos-popup/SKILL.md
+- archive — https://github.com/vakandi/mcp-macos-popup/archive/refs/tags/v2.2.0.tar.gz
+
+```bash
+cp -R skill/macos-popup ~/.opencode/skills/macos-popup
+
+# or, after npm install -g mcp-macos-popup
+cp -R "$(npm root -g)/mcp-macos-popup/skill/macos-popup" ~/.opencode/skills/macos-popup
+```
+
 ---
 
 # v2.1.0 — Subworker triggers from cards
