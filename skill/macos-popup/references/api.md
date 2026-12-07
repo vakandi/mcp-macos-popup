@@ -17,6 +17,12 @@ misbehaves, or the daemon has to be inspected directly.
 Port override: set `POPUP_PORT` in the environment of **both** the MCP server and any
 direct HTTP call; the default is 5789.
 
+Sound: the MCP server plays a chime for every card after the daemon confirms it.
+`POPUP_SOUND` is `on` by default — set `off` (`0`, `false`, `no`, `none`, `disabled`,
+`mute` also work) to silence it. `POPUP_SOUND_FILE` points at any `afplay`-readable file,
+`~` expanded; the default is the bundled `sound/default.wav`. `afplay` runs detached, so
+the sound never delays a call — including the blocking `answer_file` wait.
+
 ## show_popup
 
 - `title` — required, short, bold line.

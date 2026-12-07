@@ -1,3 +1,37 @@
+# v2.3.0 — A chime for every card
+
+Released 2026-12-07.
+
+## Highlights
+
+- **Every card now rings.** `show_popup`, `show_docs` and `show_html` play a short chime
+  the moment the daemon confirms the card is on screen, so a popup landing on another
+  display or Space is not silent.
+- **`POPUP_SOUND=off` silences everything.** `0`, `false`, `no`, `none`, `disabled` and
+  `mute` work too. Default is `on`.
+- **`POPUP_SOUND_FILE` picks the sound.** Any file `afplay` understands, `~` expanded.
+  Default is the bundled `sound/default.wav` (0.62 s, C6 + G6 chime).
+- **Fire-and-forget.** `afplay` runs in its own process; the tool call never waits on it.
+  The `answer_file` / `wait_seconds` blocking path is untouched.
+
+## Behaviour
+
+- Sound plays only for cards. `dismiss_all_popups`, `list_screens`, `get_focused_screen`
+  and `get_answer` are silent.
+- A missing or unreadable sound file logs one line to stderr and never fails the call.
+
+## Upgrade
+
+`npm install -g mcp-macos-popup@2.3.0`
+
+## Files
+
+- `server.py` — `_sound_enabled`, `_sound_file`, `_play_sound`, hooked in `_deliver`.
+- `sound/default.wav` — bundled default chime.
+- `README.md` — Sound section and MCP `env` example.
+- Version carried over from 2.2.1 (this release also ships the answer-file work: blocking
+  only when a button can answer, one timeout = the card duration).
+
 # v2.2.1 — Block only when a button can answer
 
 Released 2026-12-05.

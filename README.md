@@ -101,6 +101,36 @@ The blocking default is the point: with a button and no `wait_seconds`, the call
 a 120 s question. With `duration` present, `duration` wins and the call never outlives the
 card. No button means no wait, whatever `wait_seconds` says.
 
+## Sound
+
+Every card is announced by a short chime, played the moment the daemon confirms the card is
+on screen. It is fire-and-forget (`afplay`, own process): the tool call never waits on it,
+and the answer/wait path is unchanged.
+
+- `POPUP_SOUND` — `on` (default) or `off`. `0`, `false`, `no`, `none`, `disabled`, `mute`
+  also silence it.
+- `POPUP_SOUND_FILE` — path to any audio file `afplay` understands. Default:
+  `sound/default.wav`, bundled. `~` is expanded.
+
+Set them in the MCP server entry, not in the shell that spawns the client:
+
+```json
+{
+  "mcpServers": {
+    "macos-popup": {
+      "command": "mcp-macos-popup",
+      "env": {
+        "POPUP_SOUND": "on",
+        "POPUP_SOUND_FILE": "~/Sounds/notification.aiff"
+      }
+    }
+  }
+}
+```
+
+Sound plays only for cards (`show_popup`, `show_docs`, `show_html`), never for
+`dismiss_all_popups`, `list_screens` or `get_answer`.
+
 ## Card layout
 
 Cards fill the right edge top to bottom; a card that would cross the bottom of the work
@@ -164,7 +194,7 @@ package:
 
 - folder — https://github.com/vakandi/mcp-macos-popup/tree/main/skill/macos-popup
 - single file — https://raw.githubusercontent.com/vakandi/mcp-macos-popup/main/skill/macos-popup/SKILL.md
-- archive — https://github.com/vakandi/mcp-macos-popup/archive/refs/tags/v2.2.1.tar.gz
+- archive — https://github.com/vakandi/mcp-macos-popup/archive/refs/tags/v2.3.0.tar.gz
 
 It explains when to fire a card, how to choose Markdown vs HTML, the 480 px layout budget,
 the utility classes, and four copy-paste recipes. `references/html-cookbook.md` is the HTML

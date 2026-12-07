@@ -303,6 +303,11 @@ The script calls `mcp-cli` and falls back to the daemon HTTP endpoint on its own
 that path deliberately with `POPUP_FORCE_HTTP=1` — useful when debugging whether
 `mcp-cli` or the daemon is the broken half.
 
+Every card rings: the MCP server plays `sound/default.wav` through `afplay` once the
+daemon confirms the card is on screen, detached so the call never waits. Silence it with
+`POPUP_SOUND=off`; replace it with `POPUP_SOUND_FILE=~/path/to/sound.aiff`. Set both in
+the `env` block of the `macos-popup` MCP entry, then restart the client.
+
 ## Markdown that actually renders
 
 The renderer is custom, CommonMark-ish, and much richer than a notification card has any

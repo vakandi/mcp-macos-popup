@@ -345,10 +345,57 @@ def _ensure_daemon() -> None:
     raise RuntimeError("Electron popup daemon did not come up within 20s")
 
 
+# ─── Sound ──────────────────────────────────────────────────────────────────
+#
+# Every card is announced by a short chime so a popup that lands off-screen
+# (another display, another Space) is not silent. The sound is fire-and-forget:
+# `afplay` runs in its own session, the tool call never waits on it, and the
+# answer/wait path below is untouched.
+#
+#   POPUP_SOUND=off        silence everything (on|off, default on)
+#   POPUP_SOUND_FILE=...   any file afplay understands; default sound/default.wav
+
+SOUND_DEFAULT = PROJECT_DIR / "sound" / "default.wav"
+_SOUND_OFF = {"0", "off", "false", "no", "none", "disabled", "mute", "muted"}
+
+
+def _sound_enabled() -> bool:
+    return os.environ.get("POPUP_SOUND", "on").strip().lower() not in _SOUND_OFF
+
+
+def _sound_file() -> Path | None:
+    raw = os.environ.get("POPUP_SOUND_FILE", "").strip()
+    path = Path(raw).expanduser() if raw else SOUND_DEFAULT
+    return path if path.is_file() else None
+
+
+def _play_sound() -> None:
+    """Announce a card. Never raises, never blocks the caller."""
+    if not _sound_enabled():
+        return
+    path = _sound_file()
+    if path is None:
+        mcp_log(f"sound: no playable file (POPUP_SOUND_FILE={os.environ.get('POPUP_SOUND_FILE', '')!r})")
+        return
+    try:
+        subprocess.Popen(
+            ["afplay", str(path)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except Exception as e:
+        mcp_log(f"sound: cannot play {path}: {e}")
+
+
 def _deliver(path: str, payload: dict) -> dict:
     try:
         _ensure_daemon()
-        return _http("POST", path, payload)
+        result = _http("POST", path, payload)
+        if path == "/popup" and result.get("ok"):
+            _play_sound()
+        return result
     except Exception as e:
         return {"ok": False, "error": str(e)}
 
@@ -727,7 +774,7 @@ def main() -> None:
                 "id": msg_id,
                 "result": {
                     "protocolVersion": "2024-11-05",
-                    "serverInfo": {"name": "macos-popup", "version": "2.2.1"},
+                    "serverInfo": {"name": "macos-popup", "version": "2.3.0"},
                     "capabilities": {"tools": {}},
                 },
             })

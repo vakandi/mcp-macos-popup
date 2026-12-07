@@ -1,6 +1,6 @@
 {
   "name": "mcp-macos-popup",
-  "version": "2.2.1",
+  "version": "2.3.0",
   "description": "MCP server for native macOS popup notifications with rich markdown (tables, mermaid diagrams), action buttons, answer files and multi-screen support",
   "main": "server.py",
   "bin": {
@@ -14,6 +14,7 @@
     "elia-icon.png",
     "preload.js",
     "server.py",
+    "sound/default.wav",
     "skill/macos-popup/SKILL.md",
     "skill/macos-popup/references",
     "skill/macos-popup/scripts/notify.py",
